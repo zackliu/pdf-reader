@@ -32,3 +32,8 @@ function sameLine(a: Rect, b: Rect) {
 export function normalizeRect(x1: number, y1: number, x2: number, y2: number): Rect {
   return [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]
 }
+
+/** Highest edge of `rects` in PDF space, where y grows upward: the top of the first line. */
+export function topOf(rects: Rect[]): number {
+  return Math.max(...rects.map((r) => r[3]))
+}

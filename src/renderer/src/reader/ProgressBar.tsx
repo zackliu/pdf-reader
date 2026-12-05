@@ -1,12 +1,18 @@
+import { CornerUpLeft, X } from 'lucide-react'
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import type { Annotation } from '@shared/model'
 import { HIGHLIGHT_FILL } from '../palette'
-import { navigate, useReader } from './session'
+import { dismissBack, goBack, navigate, useReader, wayBack } from './session'
+
+/** A pointer this close (px) to a note's mark on the line means that note. */
+const MARK_REACH = 5
 
 /** The book as a line: where you are, where chapters start, where your notes are. Drag or click to go. */
 export function ProgressBar() {
   const view = useReader((s) => s.view)
   const position = useReader((s) => s.position)
   const annotations = useReader((s) => s.annotations)
+  const back = useReader(wayBack)
   const trackRef = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<number | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -18,9 +24,21 @@ export function ProgressBar() {
     return Math.min(1, Math.max(0, x / rect.width))
   }
 
+  const markAt = (fraction: number): Annotation | undefined => {
+    const width = trackRef.current?.getBoundingClientRect().width ?? 1
+    let best: Annotation | undefined
+    let distance = MARK_REACH
+    for (const a of annotations) {
+      const d = Math.abs(a.locator.fraction - fraction) * width
+      if (d <= distance) [best, distance] = [a, d]
+    }
+    return best
+  }
+
   const current = position?.locator.fraction ?? 0
   const shown = dragging && hover !== null ? hover : current
-  const preview = hover !== null && view ? view.describe(hover) : null
+  const mark = hover !== null && !dragging ? markAt(hover) : undefined
+  const preview = hover !== null && view && !mark ? view.describe(hover) : null
   const side = view?.direction === 'rtl' ? 'right' : 'left'
 
   return (
@@ -39,7 +57,9 @@ export function ProgressBar() {
         onPointerUp={(e) => {
           if (!dragging) return
           setDragging(false)
-          void navigate({ fraction: fractionAt(e) })
+          const fraction = fractionAt(e)
+          const target = markAt(fraction)
+          void navigate(target ? { anchor: target.locator.anchor } : { fraction })
           if (!e.currentTarget.matches(':hover')) setHover(null)
         }}
       >
@@ -57,6 +77,18 @@ export function ProgressBar() {
           ))}
           <span className="progress-thumb" style={{ [side]: `${shown * 100}%` }} />
         </div>
+        {mark && (
+          <div className="progress-preview mark" style={{ [side]: `${mark.locator.fraction * 100}%` }}>
+            {mark.kind === 'highlight' ? (
+              <span className="preview-quote" style={{ borderColor: HIGHLIGHT_FILL[mark.color] }}>
+                {mark.quote.text}
+              </span>
+            ) : (
+              <span className="preview-section">{mark.locator.section ?? 'Bookmark'}</span>
+            )}
+            {mark.locator.page && <span className="preview-page">p. {mark.locator.page}</span>}
+          </div>
+        )}
         {preview && hover !== null && (
           <div className="progress-preview" style={{ [side]: `${hover * 100}%` }}>
             {preview.section && <span className="preview-section">{preview.section}</span>}
@@ -65,7 +97,19 @@ export function ProgressBar() {
         )}
       </div>
       <div className="progress-text">
-        <span className="progress-section">{position?.locator.section}</span>
+        {back ? (
+          <span className="back-pill">
+            <button type="button" className="back-go" title="Go back (Alt+←)" onClick={() => void goBack()}>
+              <CornerUpLeft size={14} />
+              <span>{back.locator.page ? `p. ${back.locator.page}` : back.label}</span>
+            </button>
+            <button type="button" className="back-close" aria-label="Dismiss" onClick={dismissBack}>
+              <X size={12} />
+            </button>
+          </span>
+        ) : (
+          <span />
+        )}
         <span className="progress-label">
           {position?.label}
           {position && <span className="progress-percent">{Math.round(current * 100)}%</span>}

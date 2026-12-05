@@ -19,7 +19,7 @@ export function NotesPanel() {
   return (
     <aside className="side-panel right notes" aria-label="Highlights and notes">
       <div className="panel-head">
-        <span className="panel-title">Notes</span>
+        <span className="panel-title">Highlights &amp; notes</span>
         <span className="panel-count">{annotations.length || ''}</span>
         <IconButton label="Copy all as Markdown" disabled={!annotations.length} onClick={copyAll}>
           {copied ? <Check size={16} /> : <ClipboardCopy size={16} />}

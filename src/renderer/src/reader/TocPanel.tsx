@@ -60,7 +60,8 @@ export function TocPanel() {
               <span className="toc-twisty" />
             )}
             <button type="button" className="toc-label" onClick={() => void navigate({ tocId: item.id })}>
-              {item.label}
+              <span className="toc-text">{item.label}</span>
+              {item.page && <span className="toc-page">{item.page}</span>}
             </button>
           </div>
           {open && render(item.children, depth + 1)}

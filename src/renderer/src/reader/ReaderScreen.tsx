@@ -1,4 +1,4 @@
-import { Bookmark, ChevronLeft, ChevronRight, CornerUpLeft, X } from 'lucide-react'
+import { Bookmark, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { bookUrl } from '@shared/api'
 import { coverPng } from '../app/cover'
@@ -18,9 +18,11 @@ import {
   dismissBack,
   goBack,
   openSearch,
+  stepHit,
   togglePanel,
   toggleBookmark,
   useReader,
+  wayBack,
 } from './session'
 
 const lumen = window.lumen
@@ -120,7 +122,6 @@ export function ReaderScreen({ book }: { book: OpenBook }) {
 
 function StageOverlays() {
   const view = useReader((s) => s.view)
-  const back = useReader((s) => s.back)
   const bookmarked = useReader((s) => !!bookmarkAt(s.annotations, s.position))
   const layout = useApp((s) => s.settings.layout)
   if (!view) return null
@@ -142,17 +143,6 @@ function StageOverlays() {
           <Bookmark size={22} fill="currentColor" />
         </button>
       )}
-      {back && (
-        <div className="back-pill">
-          <button type="button" className="back-go" title="Go back (Alt+←)" onClick={() => void goBack()}>
-            <CornerUpLeft size={15} />
-            <span>{back.page ? `p. ${back.page}` : back.section ?? `${Math.round(back.fraction * 100)}%`}</span>
-          </button>
-          <button type="button" className="back-close" aria-label="Dismiss" onClick={dismissBack}>
-            <X size={13} />
-          </button>
-        </div>
-      )}
     </>
   )
 }
@@ -164,7 +154,8 @@ function isTyping(target: EventTarget | null) {
 function useKeyboard() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { view, popover, panel, back } = useReader.getState()
+      const state = useReader.getState()
+      const { view, popover, panel, toc } = state
       if (!view) return
       const ctrl = e.ctrlKey || e.metaKey
       const key = e.key
@@ -172,7 +163,8 @@ function useKeyboard() {
       if (key === 'Escape') {
         if (popover) closePopover()
         else if (panel) togglePanel(panel)
-        else if (back) dismissBack()
+        else if (toc) useReader.setState({ toc: false })
+        else if (wayBack(state)) dismissBack()
         else return
         e.preventDefault()
         return
@@ -180,6 +172,11 @@ function useKeyboard() {
       if (ctrl && key.toLowerCase() === 'f') {
         e.preventDefault()
         openSearch(popover?.kind === 'selection' ? popover.selection.quote.text.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined)
+        return
+      }
+      if (key === 'F3') {
+        e.preventDefault()
+        stepHit(e.shiftKey ? -1 : 1)
         return
       }
       if (isTyping(e.target)) return

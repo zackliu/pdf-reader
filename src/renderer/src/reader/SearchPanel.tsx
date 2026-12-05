@@ -1,4 +1,4 @@
-import { CaseSensitive, Search, WholeWord, X } from 'lucide-react'
+import { CaseSensitive, ChevronDown, ChevronUp, Search, WholeWord, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { SearchHit } from '../formats/types'
 import { IconButton } from '../ui/controls'
@@ -65,13 +65,25 @@ export function SearchPanel() {
       <div className={`search-progress${running ? ' running' : ''}`} style={{ ['--progress' as string]: search.progress }} />
       {search.query.trim() && (
         <div className="search-summary">
-          {count === 0
-            ? running
-              ? ' '
-              : 'No results'
-            : search.current >= 0
-              ? `${search.current + 1} of ${count}${count >= MAX_SEARCH_HITS ? '+' : ''}`
-              : `${count}${count >= MAX_SEARCH_HITS ? '+' : ''} results`}
+          <span>
+            {count === 0
+              ? running
+                ? ' '
+                : 'No results'
+              : search.current >= 0
+                ? `${search.current + 1} of ${count}${count >= MAX_SEARCH_HITS ? '+' : ''}`
+                : `${count}${count >= MAX_SEARCH_HITS ? '+' : ''} results`}
+          </span>
+          {count > 0 && (
+            <span className="search-step">
+              <IconButton label="Previous (Shift+F3)" onClick={() => stepHit(-1)}>
+                <ChevronUp size={16} />
+              </IconButton>
+              <IconButton label="Next (F3)" onClick={() => stepHit(1)}>
+                <ChevronDown size={16} />
+              </IconButton>
+            </span>
+          )}
         </div>
       )}
       <div className="hit-list" ref={listRef}>
@@ -92,7 +104,7 @@ export function SearchPanel() {
                     <mark>{hit.excerpt.match}</mark>
                     {hit.excerpt.after}
                   </span>
-                  {hit.locator.page && <span className="hit-page">{hit.locator.page}</span>}
+                  {hit.locator.page && <span className="hit-page">p. {hit.locator.page}</span>}
                 </button>
               )
             })}

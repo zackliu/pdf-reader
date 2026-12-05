@@ -2,6 +2,7 @@ import { BookPlus, Plus, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { coverUrl } from '@shared/api'
 import type { DocumentRecord } from '@shared/model'
+import { McpButton } from '../app/McpMenu'
 import { openBook, pickFiles, useApp } from '../app/store'
 import { IconButton } from '../ui/controls'
 
@@ -39,6 +40,7 @@ export function LibraryScreen() {
           <IconButton label="Add books" onClick={() => void pickFiles()}>
             <Plus size={20} />
           </IconButton>
+          <McpButton />
         </div>
       </header>
       {docs.length === 0 ? (

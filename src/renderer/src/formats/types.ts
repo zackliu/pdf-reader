@@ -23,6 +23,8 @@ export interface BookMetadata {
 export interface TocItem {
   id: string
   label: string
+  /** Page label where the entry starts, for formats with pages. */
+  page?: string
   children: TocItem[]
 }
 
@@ -90,6 +92,8 @@ export interface DocumentViewEvents {
   'highlight-click': { id: string; rect: DOMRect }
   /** The user followed a link inside the document; `from` is where they were. */
   jump: { from: Locator }
+  /** Page scale in percent after it changed (formats with zoom). */
+  zoom: number
 }
 
 export interface DocumentView {

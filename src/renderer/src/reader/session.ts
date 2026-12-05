@@ -14,6 +14,12 @@ export type Popover =
 
 export type Panel = 'notes' | 'search'
 
+/** Where the reader was before a jump, with the position text of the screen they left. */
+export interface BackTarget {
+  locator: Locator
+  label: string
+}
+
 export interface SearchState {
   query: string
   options: SearchOptions
@@ -32,8 +38,10 @@ interface ReaderState {
   toc: boolean
   panel: Panel | null
   popover: Popover | null
-  /** Where the reader was before the last jump (link, TOC, search, note, scrub). */
-  back: Locator | null
+  /** Where the reader was before the last jump (link, TOC, search, note, scrub) that left the screen. */
+  back: BackTarget | null
+  /** Page scale in percent, for formats with zoom. */
+  zoom: number | null
   search: SearchState
   /** Bumped to ask the search field for focus. */
   searchFocus: number
@@ -56,6 +64,7 @@ export const useReader = create<ReaderState>(() => ({
   panel: null,
   popover: null,
   back: null,
+  zoom: null,
   search: emptySearch,
   searchFocus: 0,
 }))
@@ -68,10 +77,15 @@ let searchAbort: AbortController | null = null
 // ------------------------------------------------------------------ lifecycle
 
 export function attach(doc: DocumentRecord, view: DocumentView, annotations: Annotation[]) {
-  set({ doc, view, annotations: inReadingOrder(view, annotations), position: null, popover: null, back: null, search: emptySearch })
+  set({ doc, view, annotations: inReadingOrder(view, annotations), position: null, popover: null, back: null, zoom: null, search: emptySearch })
   const offs = [
     view.on('relocate', (position) => {
-      set((state) => ({ position, popover: state.popover?.kind === 'highlight' && state.popover.editNote ? state.popover : null }))
+      set((state) => ({
+        position,
+        popover: state.popover?.kind === 'highlight' && state.popover.editNote ? state.popover : null,
+        // Being back on the screen the jump started from makes the way back pointless.
+        back: state.back?.label === position.label ? null : state.back,
+      }))
       lumen.library.saveLocation(doc.id, position.locator)
       lumen.reading.report({ docId: doc.id, locator: position.locator })
     }),
@@ -81,7 +95,8 @@ export function attach(doc: DocumentRecord, view: DocumentView, annotations: Ann
       if (locator) lumen.reading.report({ docId: doc.id, locator, selection: selection?.quote.text })
     }),
     view.on('highlight-click', ({ id, rect }) => set({ popover: { kind: 'highlight', id, rect, editNote: false } })),
-    view.on('jump', ({ from }) => set({ back: from })),
+    view.on('jump', ({ from }) => set({ back: { locator: from, label: get().position?.label ?? '' } })),
+    view.on('zoom', (zoom) => set({ zoom })),
   ]
   const offAnnotations = lumen.annotations.onChanged(async (docId) => {
     if (docId === doc.id) set({ annotations: inReadingOrder(view, await lumen.annotations.list(doc.id)) })
@@ -90,28 +105,43 @@ export function attach(doc: DocumentRecord, view: DocumentView, annotations: Ann
     for (const off of offs) off()
     offAnnotations()
     searchAbort?.abort()
-    set({ doc: null, view: null, position: null, annotations: [], popover: null, back: null, search: emptySearch })
+    set({ doc: null, view: null, position: null, annotations: [], popover: null, back: null, zoom: null, search: emptySearch })
     lumen.reading.report(null)
   }
 }
 
 // ----------------------------------------------------------------- navigation
 
+/**
+ * Remembers the screen a jump leaves. The way back is offered only while the reader is on another
+ * screen (see `wayBack`); returning to that screen by any means forgets it.
+ */
+function rememberLeaving() {
+  const { view, position } = get()
+  const locator = view?.currentLocator()
+  if (locator && position) set({ back: { locator, label: position.label } })
+}
+
+/** The way back, when the reader is somewhere other than where the last jump started. */
+export function wayBack(state: Pick<ReaderState, 'back' | 'position'>) {
+  return state.back && state.back.label !== state.position?.label ? state.back : null
+}
+
 /** Every jump the reader asks for remembers where it came from, so one click brings them back. */
 export async function navigate(target: NavigationTarget, rememberFrom = true) {
   const { view } = get()
   if (!view) return
-  const from = view.currentLocator()
+  if (rememberFrom) rememberLeaving()
   set({ popover: null })
   await view.goTo(target)
-  if (rememberFrom && from) set({ back: from })
 }
 
 export async function goBack() {
-  const { view, back } = get()
+  const { view } = get()
+  const back = wayBack(get())
   if (!view || !back) return
   set({ back: null, popover: null })
-  await view.goTo({ anchor: back.anchor })
+  await view.goTo({ anchor: back.locator.anchor })
 }
 
 export function dismissBack() {
@@ -258,10 +288,9 @@ export async function showHit(index: number) {
   const { view, search } = get()
   const hit = search.hits[index]
   if (!view || !hit) return
-  const from = search.current < 0 ? view.currentLocator() : undefined
+  if (search.current < 0) rememberLeaving()
   set({ search: { ...search, current: index }, popover: null })
   await view.showSearchHit(hit)
-  if (from) set({ back: from })
 }
 
 /** Enter goes to the next hit after the one shown, or after the reading position for the first one. */

@@ -8,6 +8,7 @@ import type { HighlightColor, Locator } from '@shared/model'
 import { HIGHLIGHT_FILL } from '../../palette'
 import { Emitter } from '../emitter'
 import { WheelPager } from '../wheelPager'
+import { snapSelectionToWords } from '../words'
 import type {
   Appearance,
   BookSource,
@@ -24,7 +25,7 @@ import type {
   ZoomCommand,
 } from '../types'
 import { decodeAnchor, encodeAnchor, roundRect, type PdfSegment } from './anchor'
-import { mergeLineRects, normalizeRect, type Rect } from './geometry'
+import { mergeLineRects, normalizeRect, topOf, type Rect } from './geometry'
 import { excerptOf, findMatches, PageText, type TextMatch } from './pageText'
 import './pdf.css'
 
@@ -68,6 +69,13 @@ interface SearchMark {
 
 const CONTEXT_CHARS = 200
 const WIDE_SPREAD_RATIO = 1.35
+/** Text at least this share of the largest size on page 1 belongs to the title. */
+const TITLE_HEIGHT_SHARE = 0.95
+
+/** "attention_is-all.you-need.pdf" → "attention is all you need". */
+function prettyFileStem(fileName: string) {
+  return fileName.replace(/\.[^.]+$/, '').replace(/[_.-]+/g, ' ').trim()
+}
 
 class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentView {
   readonly capabilities = { fontScale: false, zoom: true }
@@ -125,10 +133,11 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
     this.#bus.on('pagerendered', ({ pageNumber }: { pageNumber: number }) => this.#drawPage(pageNumber))
     this.#bus.on('textlayerrendered', ({ pageNumber }: { pageNumber: number }) => this.#drawPage(pageNumber))
     this.#bus.on('updateviewarea', () => this.#onViewChanged())
+    this.#bus.on('scalechanging', ({ scale }: { scale: number }) => this.emit('zoom', Math.round(scale * 100)))
 
     const signal = this.#abort.signal
     this.#container.addEventListener('pointerup', (e) => this.#onPointerUp(e), { signal })
-    this.#container.addEventListener('keyup', () => this.#reportSelection(), { signal })
+    this.#container.addEventListener('keyup', () => this.#reportSelection(false), { signal })
     this.#container.addEventListener('wheel', (e) => this.#onWheel(e), { signal, passive: false })
     this.#resize = new ResizeObserver(() => this.#fit())
     this.#resize.observe(this.#container)
@@ -158,7 +167,7 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
     ])
     const info = (meta?.info ?? {}) as { Title?: string; Author?: string }
     this.metadata = {
-      title: info.Title?.trim() || fileName.replace(/\.[^.]+$/, ''),
+      title: info.Title?.trim() || (await this.#titleOnFirstPage()) || prettyFileStem(fileName),
       author: info.Author?.trim() ?? '',
     }
     this.#pageLabels = labels
@@ -166,6 +175,21 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
     this.#links.setDocument(this.#doc)
     this.#viewer.setDocument(this.#doc)
     if (labels) this.#viewer.setPageLabels(labels)
+  }
+
+  /** Without a stored title, the largest upright text on page 1 is the title a reader sees. */
+  async #titleOnFirstPage(): Promise<string | undefined> {
+    const content = await (await this.#doc.getPage(1)).getTextContent()
+    const items = content.items.filter(
+      (i): i is TextItem => 'str' in i && !!i.str.trim() && i.transform[1] === 0 && i.transform[2] === 0,
+    )
+    const largest = Math.max(0, ...items.map((i) => i.height))
+    const title = items
+      .filter((i) => i.height >= largest * TITLE_HEIGHT_SHARE)
+      .map((i) => i.str.trim())
+      .join(' ')
+      .replace(/\s+/g, ' ')
+    return title.length >= 4 && title.length <= 200 ? title : undefined
   }
 
   async #loadOutline(items: { title: string; dest: unknown; items: unknown[] }[]) {
@@ -178,7 +202,7 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
         // Entries are recorded parent-first, so later equal-page entries are the deeper ones.
         if (page) entries.push({ id, label: item.title, dest: item.dest, page, depth })
         const children = await build(item.items as typeof items, id, depth + 1)
-        result.push({ id, label: item.title, children })
+        result.push({ id, label: item.title, page: page ? this.#pageLabel(page) : undefined, children })
       }
       return result
     }
@@ -252,7 +276,8 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
     }
     const anchor = decodeAnchor(target.anchor)
     if (!anchor) return
-    const top = anchor.top ?? anchor.segs?.[0]?.r[0]?.[3] ?? (anchor.t && (await this.#pageText(anchor.p)).topOf(anchor.t[0]))
+    const first = anchor.segs?.[0]?.r
+    const top = anchor.top ?? (first?.length ? topOf(first) : anchor.t && (await this.#pageText(anchor.p)).topOf(anchor.t[0]))
     this.#showPage(anchor.p, undefined, top === undefined ? undefined : top + 24)
   }
 
@@ -447,17 +472,19 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
   #onPointerUp(event: PointerEvent) {
     const selection = document.getSelection()
     if (selection && !selection.isCollapsed) {
-      this.#reportSelection()
+      this.#reportSelection(true)
       return
     }
-    if (this.#selectionShown) this.#reportSelection()
+    if (this.#selectionShown) this.#reportSelection(false)
     const hit = this.#highlightAt(event.clientX, event.clientY)
     if (hit) this.emit('highlight-click', hit)
   }
 
-  #reportSelection() {
+  /** `byPointer`: a mouse selection snaps to whole words; keyboard selection stays exact. */
+  #reportSelection(byPointer: boolean) {
     // Let the browser settle the selection (a click inside a selection collapses it after pointerup).
     setTimeout(() => {
+      if (byPointer) snapSelectionToWords(document.getSelection())
       void this.#readSelection().then((selection) => {
         if (!selection && !this.#selectionShown) return
         this.#selectionShown = !!selection
@@ -507,7 +534,7 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
     const pieces = await Promise.all(parts.map(async (part) => (await this.#pageText(part.page)).text.slice(part.start, part.end)))
     const firstText = (await this.#pageText(firstPart.page)).text
     const lastText = (await this.#pageText(lastPart.page)).text
-    const top = segs[0].r[0][3]
+    const top = topOf(segs[0].r)
     const within = this.#withinPage(firstPart.page, top)
     return {
       locator: this.#locatorFor(firstPart.page, within, encodeAnchor({ p: firstPart.page, segs })),

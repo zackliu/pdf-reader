@@ -22,6 +22,7 @@ import type {
   ZoomCommand,
 } from '../types'
 import { WheelPager } from '../wheelPager'
+import { snapSelectionToWords } from '../words'
 
 export const foliateAdapter: FormatAdapter = {
   async open(source, host) {
@@ -201,8 +202,8 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
       { signal },
     )
     doc.addEventListener('pointerdown', () => this.#host.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), { signal })
-    doc.addEventListener('pointerup', () => this.#reportSelection(doc), { signal })
-    doc.addEventListener('keyup', () => this.#reportSelection(doc), { signal })
+    doc.addEventListener('pointerup', () => this.#reportSelection(doc, true), { signal })
+    doc.addEventListener('keyup', () => this.#reportSelection(doc, false), { signal })
     doc.addEventListener('wheel', (e) => this.#onWheel(e), { signal, passive: false })
   }
 
@@ -211,8 +212,10 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
     this.#wheel.handle(event)
   }
 
-  #reportSelection(doc: Document) {
+  /** `byPointer`: a mouse selection snaps to whole words; keyboard selection stays exact. */
+  #reportSelection(doc: Document, byPointer: boolean) {
     setTimeout(() => {
+      if (byPointer) snapSelectionToWords(doc.getSelection())
       const selection = this.#readSelection(doc)
       if (!selection && !this.#selectionShown) return
       this.#selectionShown = !!selection

@@ -2,22 +2,19 @@ import {
   ArrowLeft,
   Bookmark,
   BookOpen,
-  Bot,
-  Check,
-  Copy,
   Highlighter,
   List,
-  Maximize,
   MoveHorizontal,
+  RectangleVertical,
   ScrollText,
   Search,
   Type,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import type { McpStatus, Theme } from '@shared/model'
+import type { Theme } from '@shared/model'
 import { THEME_CHROME } from '@shared/theme'
+import { McpButton } from '../app/McpMenu'
 import { closeBook, updateSettings, useApp } from '../app/store'
 import { IconButton, MenuButton } from '../ui/controls'
 import { bookmarkAt, toggleBookmark, togglePanel, useReader } from './session'
@@ -32,7 +29,9 @@ export function TopBar() {
   const panel = useReader((s) => s.panel)
   const section = useReader((s) => s.position?.locator.section)
   const bookmarked = useReader((s) => !!bookmarkAt(s.annotations, s.position))
-  const noteCount = useReader((s) => s.annotations.filter((a) => a.kind === 'highlight').length)
+  const annotationCount = useReader((s) => s.annotations.length)
+  const title = view?.metadata.title ?? doc?.title ?? ''
+  const showSection = section && section.toLocaleLowerCase() !== title.toLocaleLowerCase()
 
   return (
     <header className="top-bar">
@@ -49,9 +48,9 @@ export function TopBar() {
           <List size={ICON} />
         </IconButton>
       </div>
-      <div className="top-bar-title" title={doc?.title}>
-        <span className="title">{view?.metadata.title ?? doc?.title}</span>
-        {section && <span className="section">{section}</span>}
+      <div className="top-bar-title" title={title}>
+        <span className="title">{title}</span>
+        {showSection && <span className="section">{section}</span>}
       </div>
       <div className="top-bar-group">
         <IconButton label="Bookmark this page (Ctrl+D)" active={bookmarked} disabled={!view} onClick={() => void toggleBookmark()}>
@@ -62,7 +61,7 @@ export function TopBar() {
         </IconButton>
         <IconButton label="Highlights & notes" active={panel === 'notes'} disabled={!view} onClick={() => togglePanel('notes')}>
           <Highlighter size={ICON} />
-          {noteCount > 0 && <span className="badge">{noteCount}</span>}
+          {annotationCount > 0 && <span className="badge">{annotationCount}</span>}
         </IconButton>
         <MenuButton label="Appearance" icon={<Type size={ICON} />}>
           <AppearanceMenu />
@@ -78,6 +77,7 @@ const THEMES: Theme[] = ['light', 'sepia', 'dark']
 function AppearanceMenu() {
   const settings = useApp((s) => s.settings)
   const view = useReader((s) => s.view)
+  const zoom = useReader((s) => s.zoom)
   const fontScale = (delta: number) =>
     updateSettings({ fontScale: Math.min(FONT_SCALE.max, Math.max(FONT_SCALE.min, settings.fontScale + delta)) })
 
@@ -129,77 +129,28 @@ function AppearanceMenu() {
         </div>
       )}
       {view?.capabilities.zoom && (
-        <div className="stepper">
-          <button type="button" title="Zoom out (Ctrl+−)" onClick={() => view.zoom('out')}>
-            <ZoomOut size={ICON} />
-          </button>
-          <button type="button" title="Fit width" onClick={() => view.zoom('fit-width')}>
-            <MoveHorizontal size={ICON} />
-          </button>
-          <button type="button" title="Fit page (Ctrl+0)" onClick={() => view.zoom('fit-page')}>
-            <Maximize size={ICON} />
-          </button>
-          <button type="button" title="Zoom in (Ctrl+=)" onClick={() => view.zoom('in')}>
-            <ZoomIn size={ICON} />
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function McpButton() {
-  const [status, setStatus] = useState<McpStatus | null>(null)
-  useEffect(() => {
-    void window.lumen.mcp.status().then(setStatus)
-  }, [])
-  const state = !status ? 'pending' : status.running ? 'on' : 'off'
-  return (
-    <MenuButton label="AI agents (MCP)" icon={<Bot size={ICON} />} badge={<span className={`status-dot ${state}`} />}>
-      {status && <McpMenu status={status} />}
-    </MenuButton>
-  )
-}
-
-function McpMenu({ status }: { status: McpStatus }) {
-  const config = JSON.stringify({ servers: { lumen: { type: 'http', url: status.url } } }, null, 2)
-  return (
-    <div className="mcp">
-      <div className="mcp-head">
-        <Bot size={20} />
-        <div>
-          <div className="mcp-title">AI agents</div>
-          <div className={`mcp-state ${status.running ? 'on' : 'off'}`}>
-            {status.running ? 'Agents can read your highlights and notes' : status.error}
-          </div>
-        </div>
-      </div>
-      {status.running && (
         <>
-          <CopyRow label="Server" value={status.url} />
-          <CopyRow label="VS Code mcp.json" value={config} block />
+          <div className="stepper">
+            <button type="button" title="Zoom out (Ctrl+−)" onClick={() => view.zoom('out')}>
+              <ZoomOut size={ICON} />
+            </button>
+            <button type="button" className="value" title="Fit page (Ctrl+0)" onClick={() => view.zoom('fit-page')}>
+              {zoom ?? 100}%
+            </button>
+            <button type="button" title="Zoom in (Ctrl+=)" onClick={() => view.zoom('in')}>
+              <ZoomIn size={ICON} />
+            </button>
+          </div>
+          <div className="segmented">
+            <button type="button" title="Fit width" onClick={() => view.zoom('fit-width')}>
+              <MoveHorizontal size={ICON} />
+            </button>
+            <button type="button" title="Fit page (Ctrl+0)" onClick={() => view.zoom('fit-page')}>
+              <RectangleVertical size={ICON} />
+            </button>
+          </div>
         </>
       )}
-    </div>
-  )
-}
-
-function CopyRow({ label, value, block }: { label: string; value: string; block?: boolean }) {
-  const [copied, setCopied] = useState(false)
-  const copy = () => {
-    void navigator.clipboard.writeText(value)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
-  return (
-    <div className="copy-row">
-      <div className="copy-label">{label}</div>
-      <div className={`copy-value${block ? ' block' : ''}`}>
-        <code>{value}</code>
-        <IconButton label="Copy" onClick={copy}>
-          {copied ? <Check size={15} /> : <Copy size={15} />}
-        </IconButton>
-      </div>
     </div>
   )
 }

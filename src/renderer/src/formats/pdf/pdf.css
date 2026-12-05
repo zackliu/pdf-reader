@@ -33,8 +33,23 @@
   filter: sepia(0.35) saturate(1.1) brightness(0.97);
 }
 
+/* Only text shows as selected; pdf.js's helper blocks (end-of-content, line breaks) stay clear. */
 .lumen-pdf .textLayer ::selection {
+  background: transparent;
+}
+
+.lumen-pdf .textLayer span::selection {
   background: rgb(0 100 255 / 0.28);
+}
+
+/* Links reveal themselves on hover instead of drawing the PDF's colored borders. */
+.lumen-pdf .annotationLayer .linkAnnotation {
+  border: 0 !important;
+}
+
+.lumen-pdf .annotationLayer .linkAnnotation > a:hover {
+  background: rgb(0 100 255 / 0.12);
+  border-radius: 2px;
 }
 
 .lumen-marks {
