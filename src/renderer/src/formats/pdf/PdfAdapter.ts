@@ -27,6 +27,7 @@ import type {
 import { decodeAnchor, encodeAnchor, roundRect, type PdfSegment } from './anchor'
 import { mergeLineRects, normalizeRect, topOf, type Rect } from './geometry'
 import { excerptOf, findMatches, PageText, type TextMatch } from './pageText'
+import { nextToDrawAhead, type VisibleRange } from './readAhead'
 import './pdf.css'
 
 GlobalWorkerOptions.workerSrc = workerUrl
@@ -132,6 +133,7 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
       annotationEditorMode: AnnotationEditorType.DISABLE,
     })
     this.#links.setViewer(this.#viewer)
+    this.#drawAheadWhenIdle()
     this.#interceptLinkNavigation()
 
     this.#bus.on('pagerendered', ({ pageNumber }: { pageNumber: number }) => this.#drawPage(pageNumber))
@@ -156,6 +158,7 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
       wasmUrl: '/pdfjs/wasm/',
       iccUrl: '/pdfjs/iccs/',
       disableAutoFetch: true,
+      enableHWA: true,
     })
     const doc = await task.promise.catch(async (error: unknown) => {
       await task.destroy()
@@ -232,6 +235,22 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
       return index + 1
     } catch {
       return undefined
+    }
+  }
+
+  /**
+   * pdf.js draws only the visible pages and the next screen. Once those are done, the queue keeps drawing
+   * further ahead so quick page turns land on finished pages.
+   */
+  #drawAheadWhenIdle() {
+    const viewer = this.#viewer
+    const queue = viewer.renderingQueue!
+    const nearest = queue.getHighestPriority.bind(queue)
+    queue.getHighestPriority = (visible, views, forward, ...rest) => {
+      const range = visible as VisibleRange
+      // pdf.js keeps max(10, 2 × visible + 1) pages drawn (PDFViewer.update).
+      const cache = { views: [...viewer.getCachedPageViews()], size: Math.max(10, 2 * range.views.length + 1) }
+      return nearest(visible, views, forward, ...rest) ?? nextToDrawAhead(range, views, forward, (view) => queue.isViewFinished(view), cache)
     }
   }
 
@@ -362,6 +381,10 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
     const visible = this.#visiblePages()
     const first = visible[0]
     if (!first) return
+    // Pages drawn ahead off-screen could not lay out their search marks; they get them on arrival.
+    for (const { id, view } of visible) {
+      if (this.#search.has(id) && !view.div.querySelector('.lumen-search')) this.#drawPage(id)
+    }
     const height = first.view.div.offsetHeight || 1
     const within = this.#scrolled ? Math.min(Math.max((this.#container.scrollTop - first.y) / height, 0), 1) : 0
     const [, top] = first.view.viewport.convertToPdfPoint(0, within * height)
