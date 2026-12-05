@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { Annotation, Bookmark, DocumentRecord, Highlight, HighlightColor, Locator } from '@shared/model'
 import type { DocumentView, NavigationTarget, Position, SearchHit, SearchOptions, TextSelection } from '../formats/types'
+import { showToast } from '../app/store'
 
 const lumen = window.lumen
 
@@ -147,6 +148,17 @@ function inReadingOrder(view: DocumentView, annotations: Annotation[]) {
   return annotations.sort((a, b) => view.compare(a.locator, b.locator))
 }
 
+/** Annotation edits show at once; a failed write is reported and the list returns to what is actually stored. */
+async function persist(write: Promise<unknown>) {
+  try {
+    await write
+  } catch (error) {
+    showToast(`Couldn't save: ${error instanceof Error ? error.message : String(error)}`)
+    const { doc, view } = get()
+    if (doc && view) set({ annotations: inReadingOrder(view, await lumen.annotations.list(doc.id)) })
+  }
+}
+
 export async function createHighlight(selection: TextSelection, color: HighlightColor, editNote: boolean) {
   const { doc, view } = get()
   if (!doc || !view) return
@@ -165,7 +177,7 @@ export async function createHighlight(selection: TextSelection, color: Highlight
   upsertLocal(highlight)
   view.clearSelection()
   set({ popover: editNote ? { kind: 'highlight', id: highlight.id, rect: selection.rect, editNote: true } : null })
-  await lumen.annotations.save(highlight)
+  await persist(lumen.annotations.save(highlight))
 }
 
 export async function updateHighlight(id: string, patch: Partial<Pick<Highlight, 'color' | 'note'>>) {
@@ -173,7 +185,7 @@ export async function updateHighlight(id: string, patch: Partial<Pick<Highlight,
   if (!current) return
   const next = { ...current, ...patch, updatedAt: new Date().toISOString() }
   upsertLocal(next)
-  await lumen.annotations.save(next)
+  await persist(lumen.annotations.save(next))
 }
 
 export async function removeAnnotation(id: string) {
@@ -183,7 +195,7 @@ export async function removeAnnotation(id: string) {
     annotations: state.annotations.filter((a) => a.id !== id),
     popover: popover?.kind === 'highlight' && popover.id === id ? null : popover,
   }))
-  await lumen.annotations.remove(doc.id, id)
+  await persist(lumen.annotations.remove(doc.id, id))
 }
 
 /** A bookmark marks the page on screen: same page label, or the same spot when the format has no pages. */
@@ -207,7 +219,7 @@ export async function toggleBookmark() {
   const now = new Date().toISOString()
   const bookmark: Bookmark = { id: crypto.randomUUID(), kind: 'bookmark', docId: doc.id, locator, createdAt: now, updatedAt: now }
   upsertLocal(bookmark)
-  await lumen.annotations.save(bookmark)
+  await persist(lumen.annotations.save(bookmark))
 }
 
 // --------------------------------------------------------------------- search

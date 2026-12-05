@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { Component, useEffect, useState, type ReactNode } from 'react'
 import { LibraryScreen } from './library/LibraryScreen'
 import { ReaderScreen } from './reader/ReaderScreen'
 import { revealAnnotation } from './reader/session'
-import { importFiles, openBook, showToast, useApp } from './app/store'
+import { closeBook, importFiles, openBook, showToast, useApp } from './app/store'
 
 const TOAST_MS = 4000
 
@@ -32,7 +32,9 @@ export function App() {
   if (!ready) return null
   return (
     <>
-      {book ? <ReaderScreen key={book.doc.id} book={book} /> : <LibraryScreen />}
+      <ScreenErrorBoundary key={book?.doc.id ?? 'library'}>
+        {book ? <ReaderScreen book={book} /> : <LibraryScreen />}
+      </ScreenErrorBoundary>
       {dragging && <div className="drop-overlay" />}
       <Toast />
     </>
@@ -77,6 +79,30 @@ function useFileDrop() {
     }
   }, [])
   return dragging
+}
+
+/** A screen that crashes shows what went wrong and a way back instead of going blank. */
+class ScreenErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+
+  render() {
+    const { error } = this.state
+    if (!error) return this.props.children
+    const inBook = !!useApp.getState().book
+    return (
+      <div className="stage-message error">
+        <div className="error-title">Something went wrong</div>
+        <div className="error-detail">{error.message}</div>
+        <button type="button" className="button" onClick={() => (inBook ? void closeBook() : window.location.reload())}>
+          {inBook ? 'Back to library' : 'Reload'}
+        </button>
+      </div>
+    )
+  }
 }
 
 function Toast() {
