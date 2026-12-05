@@ -94,6 +94,8 @@ export interface DocumentViewEvents {
   jump: { from: Locator }
   /** Page scale in percent after it changed (formats with zoom). */
   zoom: number
+  /** The reader turned the page from inside the view (wheel or trackpad); 1 is forward. */
+  turn: 1 | -1
 }
 
 export interface DocumentView {

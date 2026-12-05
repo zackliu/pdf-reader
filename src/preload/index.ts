@@ -33,7 +33,7 @@ const api: LumenApi = {
     report: (context) => ipcRenderer.send(IPC.readingReport, context),
     provideVisibleText: (provider) =>
       subscribe(IPC.readingVisibleTextRequest, async (requestId: string) => {
-        const text = await provider().catch(() => '')
+        const text = await provider().catch(() => [])
         ipcRenderer.send(IPC.readingVisibleTextReply, requestId, text)
       }),
     onReveal: (listener) => subscribe(IPC.readingReveal, listener),

@@ -35,17 +35,11 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   )
 })
 
-/** While `active`, calls `onDismiss` on Escape or a pointer press outside `ref` (and outside `ignore`). */
-export function useDismiss(
-  ref: RefObject<HTMLElement | null>,
-  onDismiss: () => void,
-  ignore?: RefObject<HTMLElement | null>,
-  active = true,
-) {
+/** Calls `onDismiss` on Escape or a pointer press outside `ref` (and outside `ignore`). */
+export function useDismiss(ref: RefObject<HTMLElement | null>, onDismiss: () => void, ignore?: RefObject<HTMLElement | null>) {
   const callback = useRef(onDismiss)
   callback.current = onDismiss
   useEffect(() => {
-    if (!active) return
     const onPointer = (e: PointerEvent) => {
       const target = e.target as Node
       if (ref.current?.contains(target) || ignore?.current?.contains(target)) return
@@ -63,24 +57,13 @@ export function useDismiss(
       window.removeEventListener('pointerdown', onPointer, true)
       window.removeEventListener('keydown', onKey, true)
     }
-  }, [ref, ignore, active])
+  }, [ref, ignore])
 }
 
 /** A toolbar button that opens a small panel below it. */
 export function MenuButton(props: { label: string; icon: ReactNode; badge?: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
-  const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' })
-  useDismiss(panelRef, () => setOpen(false), buttonRef, open)
-
-  useLayoutEffect(() => {
-    if (!open || !buttonRef.current || !panelRef.current) return
-    const button = buttonRef.current.getBoundingClientRect()
-    const width = panelRef.current.offsetWidth
-    const left = Math.min(Math.max(8, button.left + button.width / 2 - width / 2), window.innerWidth - width - 8)
-    setStyle({ top: button.bottom + 6, left })
-  }, [open])
 
   return (
     <>
@@ -89,10 +72,38 @@ export function MenuButton(props: { label: string; icon: ReactNode; badge?: Reac
         {props.badge}
       </IconButton>
       {open && (
-        <div ref={panelRef} className="menu-panel" style={style} role="dialog" aria-label={props.label}>
+        <MenuPanel anchor={buttonRef} label={props.label} onClose={() => setOpen(false)}>
           {props.children}
-        </div>
+        </MenuPanel>
       )}
     </>
+  )
+}
+
+/** A panel below `anchor`, kept inside the window; a press outside it or Escape closes it. */
+export function MenuPanel(props: {
+  anchor: RefObject<HTMLElement | null>
+  label: string
+  className?: string
+  onClose: () => void
+  children: ReactNode
+}) {
+  const panelRef = useRef<HTMLDivElement>(null)
+  // Transparent rather than hidden while it is measured, so a field inside can take focus at once.
+  const [style, setStyle] = useState<CSSProperties>({ opacity: 0 })
+  useDismiss(panelRef, props.onClose, props.anchor)
+
+  useLayoutEffect(() => {
+    if (!props.anchor.current || !panelRef.current) return
+    const anchor = props.anchor.current.getBoundingClientRect()
+    const width = panelRef.current.offsetWidth
+    const left = Math.min(Math.max(8, anchor.left + anchor.width / 2 - width / 2), window.innerWidth - width - 8)
+    setStyle({ top: anchor.bottom + 6, left })
+  }, [props.anchor])
+
+  return (
+    <div ref={panelRef} className={`menu-panel${props.className ? ` ${props.className}` : ''}`} style={style} role="dialog" aria-label={props.label}>
+      {props.children}
+    </div>
   )
 }

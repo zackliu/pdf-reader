@@ -2,11 +2,12 @@ import { CaseSensitive, ChevronDown, ChevronUp, Search, WholeWord, X } from 'luc
 import { useEffect, useRef, useState } from 'react'
 import type { SearchHit } from '../formats/types'
 import { IconButton } from '../ui/controls'
-import { MAX_SEARCH_HITS, runSearch, showHit, stepHit, togglePanel, useReader } from './session'
+import { MAX_SEARCH_HITS, useReader, useSession } from './session'
 
 const TYPING_DELAY_MS = 250
 
 export function SearchPanel() {
+  const session = useSession()
   const search = useReader((s) => s.search)
   const focusRequest = useReader((s) => s.searchFocus)
   const [text, setText] = useState(search.query)
@@ -23,7 +24,7 @@ export function SearchPanel() {
 
   useEffect(() => {
     if (text === search.query) return
-    const timer = setTimeout(() => void runSearch(text, search.options), TYPING_DELAY_MS)
+    const timer = setTimeout(() => void session.runSearch(text, search.options), TYPING_DELAY_MS)
     return () => clearTimeout(timer)
   }, [text, search.query, search.options])
 
@@ -31,7 +32,7 @@ export function SearchPanel() {
     listRef.current?.querySelector('.hit.current')?.scrollIntoView({ block: 'nearest' })
   }, [search.current])
 
-  const setOption = (patch: Partial<typeof search.options>) => void runSearch(text, { ...search.options, ...patch })
+  const setOption = (patch: Partial<typeof search.options>) => void session.runSearch(text, { ...search.options, ...patch })
   const running = search.progress < 1
   const count = search.hits.length
 
@@ -48,8 +49,8 @@ export function SearchPanel() {
           onKeyDown={(e) => {
             if (e.key !== 'Enter') return
             e.preventDefault()
-            if (text !== search.query) void runSearch(text, search.options)
-            else stepHit(e.shiftKey ? -1 : 1)
+            if (text !== search.query) void session.runSearch(text, search.options)
+            else session.stepHit(e.shiftKey ? -1 : 1)
           }}
         />
         <IconButton label="Match case" active={search.options.matchCase} onClick={() => setOption({ matchCase: !search.options.matchCase })}>
@@ -58,7 +59,7 @@ export function SearchPanel() {
         <IconButton label="Whole words" active={search.options.wholeWords} onClick={() => setOption({ wholeWords: !search.options.wholeWords })}>
           <WholeWord size={18} />
         </IconButton>
-        <IconButton label="Close (Esc)" onClick={() => togglePanel('search')}>
+        <IconButton label="Close (Esc)" onClick={() => session.togglePanel('search')}>
           <X size={16} />
         </IconButton>
       </div>
@@ -76,10 +77,10 @@ export function SearchPanel() {
           </span>
           {count > 0 && (
             <span className="search-step">
-              <IconButton label="Previous (Shift+F3)" onClick={() => stepHit(-1)}>
+              <IconButton label="Previous (Shift+F3)" onClick={() => session.stepHit(-1)}>
                 <ChevronUp size={16} />
               </IconButton>
-              <IconButton label="Next (F3)" onClick={() => stepHit(1)}>
+              <IconButton label="Next (F3)" onClick={() => session.stepHit(1)}>
                 <ChevronDown size={16} />
               </IconButton>
             </span>
@@ -97,7 +98,7 @@ export function SearchPanel() {
                   key={index}
                   type="button"
                   className={`hit${index === search.current ? ' current' : ''}`}
-                  onClick={() => void showHit(index)}
+                  onClick={() => void session.showHit(index)}
                 >
                   <span className="excerpt">
                     {hit.excerpt.before}

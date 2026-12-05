@@ -27,9 +27,10 @@ export interface LumenApi {
     set(patch: Partial<Settings>): Promise<Settings>
   }
   reading: {
-    report(context: ReadingContext | null): void
-    /** Registers the provider the main process calls when an agent asks for the visible text; returns its removal. */
-    provideVisibleText(provider: () => Promise<string>): () => void
+    /** The panes on screen, the focused pane first; empty in the library. */
+    report(contexts: ReadingContext[]): void
+    /** Registers the provider the main process calls when an agent asks for the visible text, one entry per reported pane; returns its removal. */
+    provideVisibleText(provider: () => Promise<string[]>): () => void
     /** Requests from outside the reader (MCP, OS file open) to show a book, optionally at an annotation. */
     onReveal(listener: (target: { docId: string; annotationId?: string }) => void): () => void
   }

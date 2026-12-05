@@ -1,7 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { TocItem } from '../formats/types'
-import { navigate, useReader } from './session'
+import { useReader, useSession } from './session'
 
 /** Ids of the items from the root down to `id`. */
 function pathTo(items: TocItem[], id: string): string[] | undefined {
@@ -16,6 +16,7 @@ function pathTo(items: TocItem[], id: string): string[] | undefined {
 const NO_ITEMS: TocItem[] = []
 
 export function TocPanel() {
+  const session = useSession()
   const toc = useReader((s) => s.view?.toc ?? NO_ITEMS)
   const current = useReader((s) => s.position?.tocId)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
@@ -59,7 +60,7 @@ export function TocPanel() {
             ) : (
               <span className="toc-twisty" />
             )}
-            <button type="button" className="toc-label" onClick={() => void navigate({ tocId: item.id })}>
+            <button type="button" className="toc-label" onClick={() => void session.navigate({ tocId: item.id })}>
               <span className="toc-text">{item.label}</span>
               {item.page && <span className="toc-page">{item.page}</span>}
             </button>

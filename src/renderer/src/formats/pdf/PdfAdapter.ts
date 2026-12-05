@@ -103,7 +103,11 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
   #currentHit: { page: number; start: number } | undefined
   #internalNavigation = false
   #selectionShown = false
-  readonly #wheel = new WheelPager((forward) => (forward ? this.#viewer.nextPage() : this.#viewer.previousPage()))
+  readonly #wheel = new WheelPager((forward) => {
+    // At the first or last page the wheel moves nothing, so there is no turn for a linked pane to follow.
+    const moved = forward ? this.#viewer.nextPage() : this.#viewer.previousPage()
+    if (moved) this.emit('turn', forward ? 1 : -1)
+  })
 
   private constructor(host: HTMLElement, task: PDFDocumentLoadingTask, doc: PDFDocumentProxy) {
     super()
@@ -577,7 +581,9 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
   }
 
   clearSelection() {
-    document.getSelection()?.removeAllRanges()
+    // The window has one selection; a PDF beside this one may own it.
+    const selection = document.getSelection()
+    if (selection?.rangeCount && this.#container.contains(selection.getRangeAt(0).commonAncestorContainer)) selection.removeAllRanges()
     if (this.#selectionShown) {
       this.#selectionShown = false
       this.emit('selection', null)

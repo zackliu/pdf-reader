@@ -1,16 +1,16 @@
-import { Component, useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { LibraryScreen } from './library/LibraryScreen'
-import { ReaderScreen } from './reader/ReaderScreen'
-import { revealAnnotation } from './reader/session'
-import { closeBook, importFiles, openBook, showToast, useApp } from './app/store'
+import { Workspace } from './reader/Workspace'
+import { closeBook, focusPane, importFiles, openBook, showToast, useApp } from './app/store'
+import { ErrorBoundary } from './ui/ErrorBoundary'
 
 const TOAST_MS = 4000
 
 export function App() {
   const ready = useApp((s) => s.ready)
-  const book = useApp((s) => s.book)
+  const reading = useApp((s) => s.panes.length > 0)
   const theme = useApp((s) => s.settings.theme)
-  const dragging = useFileDrop()
+  const drop = useFileDrop()
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -19,11 +19,16 @@ export function App() {
   useEffect(
     () =>
       window.lumen.reading.onReveal(({ docId, annotationId }) => {
-        const open = useApp.getState().book
-        if (open?.doc.id === docId) {
-          if (annotationId) revealAnnotation(annotationId)
+        const { panes, focusedPane } = useApp.getState()
+        // A book already on screen is shown where it is, in the focused pane when both sides show it.
+        const showing = panes.filter((pane) => pane.book.doc.id === docId)
+        const pane = showing.find((p) => p.id === focusedPane) ?? showing[0]
+        if (pane?.session.state.view) {
+          focusPane(pane.id)
+          if (annotationId) pane.session.revealAnnotation(annotationId)
         } else {
-          openBook(docId, annotationId).catch((error: unknown) => showToast(String(error)))
+          // A pane still opening the book (or unable to) opens it afresh with the annotation to show.
+          openBook(docId, { revealId: annotationId, pane: pane?.id }).catch((error: unknown) => showToast(String(error)))
         }
       }),
     [],
@@ -32,80 +37,73 @@ export function App() {
   if (!ready) return null
   return (
     <>
-      <ScreenErrorBoundary key={book?.doc.id ?? 'library'}>
-        {book ? <ReaderScreen book={book} /> : <LibraryScreen />}
-      </ScreenErrorBoundary>
-      {dragging && <div className="drop-overlay" />}
+      <ErrorBoundary
+        key={reading ? 'reader' : 'library'}
+        exitLabel={reading ? 'Back to library' : 'Reload'}
+        onExit={() => (reading ? void closeBook() : window.location.reload())}
+      >
+        {reading ? <Workspace /> : <LibraryScreen />}
+      </ErrorBoundary>
+      {drop && (
+        // Covering the window, the layer receives the whole drag; it ends when the drag leaves it.
+        <div className="drop-overlay" onDragLeave={(e) => e.target === e.currentTarget && drop.end()}>
+          <div className="drop-box" style={{ left: drop.rect.left + 8, top: drop.rect.top + 8, width: drop.rect.width - 16, height: drop.rect.height - 16 }} />
+        </div>
+      )}
       <Toast />
     </>
   )
 }
 
-/** Books can be dropped anywhere, on any screen. */
+/** Where dropped books go: the pane under the pointer, or the library. */
+interface DropTarget {
+  pane?: number
+  rect: DOMRect
+}
+
+function dropTargetAt(x: number, y: number): DropTarget {
+  const pane = document
+    .elementsFromPoint(x, y)
+    .map((element) => element.closest<HTMLElement>('[data-pane]'))
+    .find((element) => element !== null)
+  return pane ? { pane: Number(pane.dataset.pane), rect: pane.getBoundingClientRect() } : { rect: document.documentElement.getBoundingClientRect() }
+}
+
+/** Books can be dropped anywhere, on any screen; on a reading pane they open in that pane. */
 function useFileDrop() {
-  const [dragging, setDragging] = useState(false)
+  const [target, setTarget] = useState<DropTarget | null>(null)
   useEffect(() => {
-    let depth = 0
     const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false
-    const onEnter = (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      depth++
-      setDragging(true)
+    const aim = (e: DragEvent) => {
+      const next = dropTargetAt(e.clientX, e.clientY)
+      setTarget((current) => (current && current.pane === next.pane ? current : next))
     }
-    const onLeave = (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      depth = Math.max(0, depth - 1)
-      if (depth === 0) setDragging(false)
+    const onEnter = (e: DragEvent) => {
+      if (hasFiles(e)) aim(e)
     }
     const onOver = (e: DragEvent) => {
-      if (hasFiles(e)) e.preventDefault()
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      aim(e)
     }
     const onDrop = (e: DragEvent) => {
       if (!hasFiles(e)) return
       e.preventDefault()
-      depth = 0
-      setDragging(false)
-      importFiles([...(e.dataTransfer?.files ?? [])]).catch((error: unknown) => showToast(String(error)))
+      setTarget(null)
+      const { pane } = dropTargetAt(e.clientX, e.clientY)
+      importFiles([...(e.dataTransfer?.files ?? [])], pane).catch((error: unknown) => showToast(String(error)))
     }
     window.addEventListener('dragenter', onEnter)
-    window.addEventListener('dragleave', onLeave)
     window.addEventListener('dragover', onOver)
     window.addEventListener('drop', onDrop)
     return () => {
       window.removeEventListener('dragenter', onEnter)
-      window.removeEventListener('dragleave', onLeave)
       window.removeEventListener('dragover', onOver)
       window.removeEventListener('drop', onDrop)
     }
   }, [])
-  return dragging
-}
-
-/** A screen that crashes shows what went wrong and a way back instead of going blank. */
-class ScreenErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  state = { error: null as Error | null }
-
-  static getDerivedStateFromError(error: Error) {
-    return { error }
-  }
-
-  render() {
-    const { error } = this.state
-    if (!error) return this.props.children
-    const inBook = !!useApp.getState().book
-    return (
-      <div className="stage-message error">
-        <div className="error-title">Something went wrong</div>
-        <div className="error-detail">{error.message}</div>
-        <button type="button" className="button" onClick={() => (inBook ? void closeBook() : window.location.reload())}>
-          {inBook ? 'Back to library' : 'Reload'}
-        </button>
-      </div>
-    )
-  }
-}
-
-function Toast() {
+  return target && { ...target, end: () => setTarget(null) }
+}function Toast() {
   const toast = useApp((s) => s.toast)
   useEffect(() => {
     if (!toast) return

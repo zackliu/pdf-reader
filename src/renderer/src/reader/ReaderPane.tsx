@@ -1,0 +1,147 @@
+import { Bookmark, ChevronLeft, ChevronRight } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { bookUrl } from '@shared/api'
+import { coverPng } from '../app/cover'
+import { closePane, focusPane, useApp, type Pane } from '../app/store'
+import { adapterFor } from '../formats/registry'
+import type { DocumentView } from '../formats/types'
+import { AnnotationPopover } from './AnnotationPopover'
+import { NotesPanel } from './NotesPanel'
+import { ProgressBar } from './ProgressBar'
+import { SearchPanel } from './SearchPanel'
+import { TocPanel } from './TocPanel'
+import { TopBar } from './TopBar'
+import { bookmarkAt, SessionContext, useReader, useSession } from './session'
+
+const lumen = window.lumen
+
+type Status = { kind: 'loading' } | { kind: 'ready' } | { kind: 'error'; message: string }
+
+/** One book with everything around it: its bar, panels, page and progress line. */
+export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) {
+  const { session, book } = pane
+  const hostRef = useRef<HTMLDivElement>(null)
+  const [status, setStatus] = useState<Status>({ kind: 'loading' })
+
+  useEffect(() => {
+    const { doc, revealId, start } = book
+    let disposed = false
+    let opened: DocumentView | undefined
+    let detach: (() => void) | undefined
+    setStatus({ kind: 'loading' })
+
+    const saveCover = async (view: DocumentView) => {
+      const image = await view.cover()
+      if (image && !disposed) await lumen.library.saveCover(doc.id, await coverPng(image))
+    }
+
+    const run = async () => {
+      const annotations = await lumen.annotations.list(doc.id)
+      const adapter = await adapterFor(doc.format)
+      if (disposed) return
+      const view = await adapter.open({ url: bookUrl(doc), fileName: doc.fileName }, hostRef.current!)
+      if (disposed) return view.destroy()
+      opened = view
+      detach = session.attach(doc, view, annotations)
+      view.setAppearance(useApp.getState().settings)
+      const reveal = annotations.find((a) => a.id === revealId)
+      await view.start(reveal?.locator ?? start ?? doc.location)
+      if (disposed) return
+      setStatus({ kind: 'ready' })
+
+      const { title, author } = view.metadata
+      if (title !== doc.title || author !== doc.author) void lumen.library.updateInfo(doc.id, { title, author })
+      // The library shows a placeholder until a cover exists; a book without a usable one still reads fine.
+      if (!doc.hasCover) saveCover(view).catch((error: unknown) => console.warn('Cover not saved:', error))
+    }
+    run().catch((error: unknown) => {
+      if (!disposed) setStatus({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
+    })
+
+    return () => {
+      disposed = true
+      detach?.()
+      opened?.destroy()
+    }
+  }, [session, book])
+
+  return (
+    <SessionContext.Provider value={session}>
+      <div className={`reader${focused ? ' focused' : ''}`} data-pane={pane.id} onPointerDownCapture={() => focusPane(pane.id)}>
+        <TopBar />
+        <ReaderBody hostRef={hostRef} status={status} onClose={() => closePane(pane.id)} />
+        <ProgressBar />
+        <AnnotationPopover />
+      </div>
+    </SessionContext.Provider>
+  )
+}
+
+function ReaderBody({ hostRef, status, onClose }: { hostRef: React.RefObject<HTMLDivElement | null>; status: Status; onClose: () => void }) {
+  const settings = useApp((s) => s.settings)
+  const split = useApp((s) => s.panes.length > 1)
+  const view = useReader((s) => s.view)
+  const annotations = useReader((s) => s.annotations)
+  const toc = useReader((s) => s.toc)
+  const panel = useReader((s) => s.panel)
+
+  useEffect(() => {
+    view?.setAppearance(settings)
+  }, [view, settings])
+
+  useEffect(() => {
+    view?.setHighlights(
+      annotations.flatMap((a) => (a.kind === 'highlight' ? [{ id: a.id, anchor: a.locator.anchor, color: a.color }] : [])),
+    )
+  }, [view, annotations])
+
+  return (
+    <div className="reader-body">
+      {toc && view && <TocPanel />}
+      <main className="stage">
+        <div className="book-host" ref={hostRef} />
+        {status.kind === 'ready' && <StageOverlays />}
+        {status.kind === 'loading' && <div className="stage-message loading" />}
+        {status.kind === 'error' && (
+          <div className="stage-message error">
+            <div className="error-title">This book could not be opened</div>
+            <div className="error-detail">{status.message}</div>
+            <button type="button" className="button" onClick={onClose}>
+              {split ? 'Close' : 'Back to library'}
+            </button>
+          </div>
+        )}
+      </main>
+      {panel === 'search' && <SearchPanel />}
+      {panel === 'notes' && <NotesPanel />}
+    </div>
+  )
+}
+
+function StageOverlays() {
+  const session = useSession()
+  const view = useReader((s) => s.view)
+  const bookmarked = useReader((s) => !!bookmarkAt(s.annotations, s.position))
+  const layout = useApp((s) => s.settings.layout)
+  if (!view) return null
+  const rtl = view.direction === 'rtl'
+  return (
+    <>
+      {layout === 'paginated' && (
+        <>
+          <button type="button" className="edge-nav left" aria-label="Previous page" onClick={() => session.turn(rtl ? 1 : -1)}>
+            <ChevronLeft size={28} />
+          </button>
+          <button type="button" className="edge-nav right" aria-label="Next page" onClick={() => session.turn(rtl ? -1 : 1)}>
+            <ChevronRight size={28} />
+          </button>
+        </>
+      )}
+      {bookmarked && (
+        <button type="button" className="ribbon" title="Remove bookmark (Ctrl+D)" onClick={() => void session.toggleBookmark()}>
+          <Bookmark size={22} fill="currentColor" />
+        </button>
+      )}
+    </>
+  )
+}

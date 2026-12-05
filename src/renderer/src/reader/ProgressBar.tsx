@@ -2,13 +2,19 @@ import { CornerUpLeft, X } from 'lucide-react'
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type { Annotation } from '@shared/model'
 import { HIGHLIGHT_FILL } from '../palette'
-import { dismissBack, goBack, navigate, useReader, wayBack } from './session'
+import { useReader, useSession, wayBack } from './session'
 
 /** A pointer this close (px) to a note's mark on the line means that note. */
 const MARK_REACH = 5
 
+/** A preview over the line at `fraction`, slid sideways in step with it so it stays above the line at either end. */
+function previewAt(fraction: number, side: 'left' | 'right') {
+  return { [side]: `${fraction * 100}%`, transform: `translateX(${side === 'left' ? -fraction * 100 : fraction * 100}%)` }
+}
+
 /** The book as a line: where you are, where chapters start, where your notes are. Drag or click to go. */
 export function ProgressBar() {
+  const session = useSession()
   const view = useReader((s) => s.view)
   const position = useReader((s) => s.position)
   const annotations = useReader((s) => s.annotations)
@@ -59,7 +65,11 @@ export function ProgressBar() {
           setDragging(false)
           const fraction = fractionAt(e)
           const target = markAt(fraction)
-          void navigate(target ? { anchor: target.locator.anchor } : { fraction })
+          void session.navigate(target ? { anchor: target.locator.anchor } : { fraction })
+        }}
+        onLostPointerCapture={(e) => {
+          // Ends every drag, including one cut short when another window takes the pointer.
+          setDragging(false)
           if (!e.currentTarget.matches(':hover')) setHover(null)
         }}
       >
@@ -78,7 +88,7 @@ export function ProgressBar() {
           <span className="progress-thumb" style={{ [side]: `${shown * 100}%` }} />
         </div>
         {mark && (
-          <div className="progress-preview mark" style={{ [side]: `${mark.locator.fraction * 100}%` }}>
+          <div className="progress-preview mark" style={previewAt(mark.locator.fraction, side)}>
             {mark.kind === 'highlight' ? (
               <span className="preview-quote" style={{ borderColor: HIGHLIGHT_FILL[mark.color] }}>
                 {mark.quote.text}
@@ -90,7 +100,7 @@ export function ProgressBar() {
           </div>
         )}
         {preview && hover !== null && (
-          <div className="progress-preview" style={{ [side]: `${hover * 100}%` }}>
+          <div className="progress-preview" style={previewAt(hover, side)}>
             {preview.section && <span className="preview-section">{preview.section}</span>}
             <span className="preview-page">{preview.page ?? `${Math.round(hover * 100)}%`}</span>
           </div>
@@ -99,11 +109,11 @@ export function ProgressBar() {
       <div className="progress-text">
         {back ? (
           <span className="back-pill">
-            <button type="button" className="back-go" title="Go back (Alt+←)" onClick={() => void goBack()}>
+            <button type="button" className="back-go" title="Go back (Alt+←)" onClick={() => void session.goBack()}>
               <CornerUpLeft size={14} />
               <span>{back.locator.page ? `p. ${back.locator.page}` : back.label}</span>
             </button>
-            <button type="button" className="back-close" aria-label="Dismiss" onClick={dismissBack}>
+            <button type="button" className="back-close" aria-label="Dismiss" onClick={() => session.dismissBack()}>
               <X size={12} />
             </button>
           </span>

@@ -58,28 +58,28 @@ export function registerIpc(library: Library, getWindow: () => BrowserWindow | u
 
   // ------------------------------------------------------------ reader bridge
 
-  let context: ReadingContext | null = null
-  ipcMain.on(IPC.readingReport, (_e, next: ReadingContext | null) => {
-    context = next
+  let contexts: ReadingContext[] = []
+  ipcMain.on(IPC.readingReport, (_e, next: ReadingContext[]) => {
+    contexts = next
   })
 
-  const pending = new Map<string, (text: string) => void>()
-  ipcMain.on(IPC.readingVisibleTextReply, (_e, requestId: string, text: string) => {
+  const pending = new Map<string, (text: string[]) => void>()
+  ipcMain.on(IPC.readingVisibleTextReply, (_e, requestId: string, text: string[]) => {
     pending.get(requestId)?.(text)
     pending.delete(requestId)
   })
 
   const bridge: ReaderBridge = {
-    context: () => context,
+    context: () => contexts,
     visibleText: () => {
       const window = getWindow()
-      if (!window) return Promise.resolve('')
+      if (!window) return Promise.resolve([])
       const requestId = randomUUID()
-      return new Promise<string>((resolve) => {
+      return new Promise<string[]>((resolve) => {
         pending.set(requestId, resolve)
         window.webContents.send(IPC.readingVisibleTextRequest, requestId)
         setTimeout(() => {
-          if (pending.delete(requestId)) resolve('')
+          if (pending.delete(requestId)) resolve([])
         }, VISIBLE_TEXT_TIMEOUT_MS)
       })
     },

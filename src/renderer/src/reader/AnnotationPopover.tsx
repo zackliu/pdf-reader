@@ -4,7 +4,7 @@ import { HIGHLIGHT_COLORS, type HighlightColor, type Highlight } from '@shared/m
 import { HIGHLIGHT_FILL } from '../palette'
 import { IconButton, useDismiss } from '../ui/controls'
 import { NoteEditor } from './NotesPanel'
-import { closePopover, createHighlight, openSearch, removeAnnotation, updateHighlight, useReader, type Popover } from './session'
+import { useReader, useSession, type Popover } from './session'
 
 const GAP = 10
 const TOP_LIMIT = 52
@@ -23,6 +23,7 @@ export function AnnotationPopover() {
 }
 
 function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight }) {
+  const session = useSession()
   const ref = useRef<HTMLDivElement>(null)
   // Hidden until placed; opacity (not visibility) so the note field can take focus on mount.
   const [style, setStyle] = useState<CSSProperties>({ opacity: 0 })
@@ -31,7 +32,7 @@ function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight 
   const [copied, setCopied] = useState(false)
   const rect = popover.kind === 'selection' ? popover.selection.rect : popover.rect
 
-  useDismiss(ref, closePopover)
+  useDismiss(ref, () => session.closePopover())
 
   useLayoutEffect(() => {
     const card = ref.current
@@ -51,8 +52,8 @@ function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight 
   }
 
   const pickColor = (color: HighlightColor) => {
-    if (popover.kind === 'selection') void createHighlight(popover.selection, color, false)
-    else void updateHighlight(highlight!.id, { color })
+    if (popover.kind === 'selection') void session.createHighlight(popover.selection, color, false)
+    else void session.updateHighlight(highlight!.id, { color })
   }
 
   return (
@@ -83,7 +84,7 @@ function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight 
           label="Note"
           active={noteOpen}
           onClick={() => {
-            if (popover.kind === 'selection') void createHighlight(popover.selection, 'yellow', true)
+            if (popover.kind === 'selection') void session.createHighlight(popover.selection, 'yellow', true)
             else {
               setNoteOpen(!noteOpen)
               setFocusNote(true)
@@ -99,14 +100,14 @@ function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight 
           <IconButton
             label="Search for this"
             onClick={() => {
-              closePopover()
-              openSearch(quote.replace(/\s+/g, ' ').trim().slice(0, 200))
+              session.closePopover()
+              session.openSearch(quote.replace(/\s+/g, ' ').trim().slice(0, 200))
             }}
           >
             <Search size={17} />
           </IconButton>
         ) : (
-          <IconButton label="Delete highlight" onClick={() => void removeAnnotation(highlight!.id)}>
+          <IconButton label="Delete highlight" onClick={() => void session.removeAnnotation(highlight!.id)}>
             <Trash2 size={17} />
           </IconButton>
         )}

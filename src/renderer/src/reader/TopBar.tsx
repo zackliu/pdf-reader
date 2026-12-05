@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Bookmark,
   BookOpen,
+  Columns2,
   Highlighter,
   List,
   MoveHorizontal,
@@ -15,58 +16,62 @@ import {
 import type { Theme } from '@shared/model'
 import { THEME_CHROME } from '@shared/theme'
 import { McpButton } from '../app/McpMenu'
-import { closeBook, updateSettings, useApp } from '../app/store'
+import { closeBook, closePane, toggleSplit, updateSettings, useApp } from '../app/store'
 import { IconButton, MenuButton } from '../ui/controls'
-import { bookmarkAt, toggleBookmark, togglePanel, useReader } from './session'
+import { BookSwitcher } from './BookSwitcher'
+import { bookmarkAt, useReader, useSession } from './session'
 
 const ICON = 18
 export const FONT_SCALE = { min: 70, max: 200, step: 10 }
 
 export function TopBar() {
-  const doc = useReader((s) => s.doc)
+  const session = useSession()
+  const panes = useApp((s) => s.panes)
   const view = useReader((s) => s.view)
   const toc = useReader((s) => s.toc)
   const panel = useReader((s) => s.panel)
-  const section = useReader((s) => s.position?.locator.section)
   const bookmarked = useReader((s) => !!bookmarkAt(s.annotations, s.position))
   const annotationCount = useReader((s) => s.annotations.length)
-  const title = view?.metadata.title ?? doc?.title ?? ''
-  const showSection = section && section.toLocaleLowerCase() !== title.toLocaleLowerCase()
+  const index = panes.findIndex((pane) => pane.session === session)
+  const split = panes.length > 1
 
   return (
-    <header className="top-bar">
+    // Only the bar at the window's right edge sits under the native window buttons.
+    <header className={index === panes.length - 1 ? 'top-bar' : 'top-bar inner'}>
       <div className="top-bar-group">
-        <IconButton label="Library" onClick={() => void closeBook()}>
-          <ArrowLeft size={ICON} />
-        </IconButton>
-        <IconButton
-          label="Contents"
-          active={toc}
-          disabled={!view?.toc.length}
-          onClick={() => useReader.setState({ toc: !toc })}
-        >
+        {index === 0 && (
+          <IconButton label="Library" onClick={() => void closeBook()}>
+            <ArrowLeft size={ICON} />
+          </IconButton>
+        )}
+        <IconButton label="Contents" active={toc} disabled={!view?.toc.length} onClick={() => session.toggleToc()}>
           <List size={ICON} />
         </IconButton>
       </div>
-      <div className="top-bar-title" title={title}>
-        <span className="title">{title}</span>
-        {showSection && <span className="section">{section}</span>}
-      </div>
+      <BookSwitcher paneId={panes[index].id} book={panes[index].book.doc} />
       <div className="top-bar-group">
-        <IconButton label="Bookmark this page (Ctrl+D)" active={bookmarked} disabled={!view} onClick={() => void toggleBookmark()}>
+        <IconButton label="Bookmark this page (Ctrl+D)" active={bookmarked} disabled={!view} onClick={() => void session.toggleBookmark()}>
           <Bookmark size={ICON} fill={bookmarked ? 'currentColor' : 'none'} />
         </IconButton>
-        <IconButton label="Search (Ctrl+F)" active={panel === 'search'} disabled={!view} onClick={() => togglePanel('search')}>
+        <IconButton label="Search (Ctrl+F)" active={panel === 'search'} disabled={!view} onClick={() => session.togglePanel('search')}>
           <Search size={ICON} />
         </IconButton>
-        <IconButton label="Highlights & notes" active={panel === 'notes'} disabled={!view} onClick={() => togglePanel('notes')}>
+        <IconButton label="Highlights & notes" active={panel === 'notes'} disabled={!view} onClick={() => session.togglePanel('notes')}>
           <Highlighter size={ICON} />
           {annotationCount > 0 && <span className="badge">{annotationCount}</span>}
         </IconButton>
         <MenuButton label="Appearance" icon={<Type size={ICON} />}>
           <AppearanceMenu />
         </MenuButton>
-        <McpButton />
+        {/* Pressed while split: pressing it again keeps this side, as Ctrl+\ keeps the focused one. */}
+        <IconButton
+          label={split ? 'Single view (Ctrl+\\)' : 'Split view (Ctrl+\\)'}
+          active={split}
+          onClick={() => (split ? closePane(panes[1 - index].id) : toggleSplit())}
+        >
+          <Columns2 size={ICON} />
+        </IconButton>
+        {index === panes.length - 1 && <McpButton />}
       </div>
     </header>
   )

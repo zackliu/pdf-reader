@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Library, UnsupportedFileError } from './library'
 import { startMcpHttpServer, type McpHttpServer } from './mcp'
+import type { ReadingContext } from '@shared/model'
 
 let dir: string
 
@@ -81,12 +82,15 @@ describe('Library', () => {
 describe('MCP server', () => {
   let library: Library
   let server: McpHttpServer
+  let screen: { contexts: ReadingContext[]; text: string[] }
 
   beforeEach(async () => {
     library = await Library.load(join(dir, 'data'))
     const doc = await library.importFile(await bookFile('Attention.pdf'))
     await library.saveAnnotation(highlight(doc.id))
-    server = await startMcpHttpServer(library, { context: () => null, visibleText: async () => '', reveal: async () => {} }, 0)
+    screen = { contexts: [], text: [] }
+    const reader = { context: () => screen.contexts, visibleText: async () => screen.text, reveal: async () => {} }
+    server = await startMcpHttpServer(library, reader, 0)
   })
 
   afterEach(() => server.close())
@@ -105,6 +109,27 @@ describe('MCP server', () => {
     const payload = JSON.parse(result.content[0].text)
     expect(payload.total).toBe(1)
     expect(payload.annotations[0]).toMatchObject({ text: 'multi-head attention', note: 'key idea', documentTitle: 'Attention' })
+  })
+
+  it('describes both sides of a split reader, the pane the user works in first', async () => {
+    const [attention] = library.documents()
+    const other = await library.importFile(await bookFile('Notes.epub', 'another book'))
+    screen.contexts = [
+      { docId: attention.id, locator: { anchor: 'pdf:{"p":3}', fraction: 0.4, section: 'Chapter 2', page: '3' }, selection: 'heads' },
+      { docId: other.id, locator: { anchor: 'epubcfi(/6/4)', fraction: 0.1, section: 'Intro' } },
+    ]
+    screen.text = ['attention page text', 'notes page text']
+    const response = await call({ method: 'tools/call', params: { name: 'get_reading_context', arguments: {} } })
+    const payload = JSON.parse((await response.json()).result.content[0].text)
+    expect(payload).toMatchObject({
+      reading: true,
+      document: { title: 'Attention' },
+      position: { section: 'Chapter 2', page: '3' },
+      selection: 'heads',
+      visibleText: 'attention page text',
+      annotationsInThisChapter: [{ text: 'multi-head attention' }],
+      otherPane: { document: { title: 'Notes' }, position: { section: 'Intro' }, visibleText: 'notes page text' },
+    })
   })
 
   it('refuses requests from web pages', async () => {

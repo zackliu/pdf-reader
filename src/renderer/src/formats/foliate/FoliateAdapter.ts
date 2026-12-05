@@ -39,7 +39,11 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
   readonly #abort = new AbortController()
   readonly #tocIds = new Map<string, string>()
   readonly #tocHrefs = new Map<string, string>()
-  readonly #wheel = new WheelPager((forward) => void (forward ? this.next() : this.prev()))
+  readonly #wheel = new WheelPager((forward) => {
+    if (forward) void this.next()
+    else void this.prev()
+    this.emit('turn', forward ? 1 : -1)
+  })
   readonly toc: TocItem[]
   readonly metadata
   readonly capabilities
@@ -222,6 +226,17 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
       { signal },
     )
     doc.addEventListener('pointerdown', () => this.#host.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), { signal })
+    // A file dragged in over the page announces itself to the window, which then takes the drag.
+    doc.addEventListener(
+      'dragenter',
+      (e) => {
+        const frame = doc.defaultView?.frameElement?.getBoundingClientRect()
+        if (!frame) return
+        const { dataTransfer } = e
+        this.#host.dispatchEvent(new DragEvent('dragenter', { dataTransfer, clientX: frame.left + e.clientX, clientY: frame.top + e.clientY, bubbles: true }))
+      },
+      { signal },
+    )
     doc.addEventListener('pointerup', () => this.#reportSelection(doc, true), { signal })
     doc.addEventListener('keyup', () => this.#reportSelection(doc, false), { signal })
     doc.addEventListener('wheel', (e) => this.#onWheel(e), { signal, passive: false })

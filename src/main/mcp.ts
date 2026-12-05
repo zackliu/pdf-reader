@@ -8,8 +8,10 @@ import type { Library } from './library'
 
 /** What the MCP server needs from the reader window. */
 export interface ReaderBridge {
-  context(): ReadingContext | null
-  visibleText(): Promise<string>
+  /** The panes on screen, the focused pane first. */
+  context(): ReadingContext[]
+  /** The text on screen in each reported pane, in the same order. */
+  visibleText(): Promise<string[]>
   reveal(docId: string, annotationId: string): Promise<void>
 }
 
@@ -133,30 +135,39 @@ export function createMcpServer(library: Library, reader: ReaderBridge): McpServ
       title: 'What the user is reading now',
       description:
         'The book and position the user is currently reading, their current text selection, the text visible on screen, ' +
-        'and their annotations in the current chapter.',
+        'and their annotations in the current chapter. When the reader is split into two side-by-side panes, the top level ' +
+        'describes the pane the user is working in and `otherPane` describes the one beside it (the same book at another ' +
+        'place, or a second book they are comparing).',
       annotations: { readOnlyHint: true },
     },
     async () => {
-      const context = reader.context()
-      const doc = context && library.get(context.docId)
-      if (!context || !doc) return json({ reading: false, message: 'No book is open in the reader.' })
-      const visible = await reader.visibleText().catch(() => '')
-      const section = context.locator.section
-      const nearby = library
-        .annotations(doc.id)
-        .filter((a) => section && a.locator.section === section)
-        .map((a) => describeAnnotation(a, doc, false))
-      return json({
-        reading: true,
+      const contexts = reader.context()
+      if (!contexts.some((context) => library.get(context.docId))) return json({ reading: false, message: 'No book is open in the reader.' })
+      const visible = await reader.visibleText().catch(() => [])
+      const panes = contexts
+        .map((context, index) => ({ context, doc: library.get(context.docId), visibleText: visible[index] ?? '' }))
+        .filter((pane): pane is { context: ReadingContext; doc: DocumentRecord; visibleText: string } => pane.doc !== undefined)
+      const describePane = ({ context, doc, visibleText }: (typeof panes)[number]) => ({
         document: describeDocument(library, doc),
         position: {
-          section,
+          section: context.locator.section,
           page: context.locator.page,
           progressPercent: percent(context.locator.fraction),
         },
         selection: context.selection || undefined,
-        visibleText: visible.slice(0, VISIBLE_TEXT_LIMIT),
+        visibleText: visibleText.slice(0, VISIBLE_TEXT_LIMIT),
+      })
+      const [focused, other] = panes
+      const section = focused.context.locator.section
+      const nearby = library
+        .annotations(focused.doc.id)
+        .filter((a) => section && a.locator.section === section)
+        .map((a) => describeAnnotation(a, focused.doc, false))
+      return json({
+        reading: true,
+        ...describePane(focused),
         annotationsInThisChapter: nearby,
+        ...(other ? { otherPane: describePane(other) } : {}),
       })
     },
   )

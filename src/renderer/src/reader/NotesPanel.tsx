@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Annotation, Highlight } from '@shared/model'
 import { HIGHLIGHT_FILL } from '../palette'
 import { IconButton } from '../ui/controls'
-import { draftNote, flushNote, navigate, removeAnnotation, useReader } from './session'
+import { useReader, useSession } from './session'
 
 export function NotesPanel() {
   const annotations = useReader((s) => s.annotations)
@@ -45,9 +45,10 @@ function where(annotation: Annotation) {
 }
 
 function HighlightCard({ highlight }: { highlight: Highlight }) {
+  const session = useSession()
   const [editing, setEditing] = useState(false)
   return (
-    <div className="note-card" onClick={() => void navigate({ anchor: highlight.locator.anchor })}>
+    <div className="note-card" onClick={() => void session.navigate({ anchor: highlight.locator.anchor })}>
       <div className="note-quote" style={{ borderColor: HIGHLIGHT_FILL[highlight.color] }}>
         {highlight.quote.text}
       </div>
@@ -62,7 +63,7 @@ function HighlightCard({ highlight }: { highlight: Highlight }) {
           <IconButton label="Edit note" onClick={() => setEditing(true)}>
             <Pencil size={14} />
           </IconButton>
-          <IconButton label="Delete" onClick={() => void removeAnnotation(highlight.id)}>
+          <IconButton label="Delete" onClick={() => void session.removeAnnotation(highlight.id)}>
             <Trash2 size={14} />
           </IconButton>
         </span>
@@ -72,13 +73,14 @@ function HighlightCard({ highlight }: { highlight: Highlight }) {
 }
 
 function BookmarkCard({ annotation }: { annotation: Annotation }) {
+  const session = useSession()
   return (
-    <div className="note-card bookmark" onClick={() => void navigate({ anchor: annotation.locator.anchor })}>
+    <div className="note-card bookmark" onClick={() => void session.navigate({ anchor: annotation.locator.anchor })}>
       <div className="note-meta">
         <Bookmark size={14} fill="currentColor" className="bookmark-icon" />
         <span className="note-where">{where(annotation) || `${Math.round(annotation.locator.fraction * 100)}%`}</span>
         <span className="note-actions" onClick={(e) => e.stopPropagation()}>
-          <IconButton label="Delete" onClick={() => void removeAnnotation(annotation.id)}>
+          <IconButton label="Delete" onClick={() => void session.removeAnnotation(annotation.id)}>
             <Trash2 size={14} />
           </IconButton>
         </span>
@@ -89,6 +91,7 @@ function BookmarkCard({ annotation }: { annotation: Annotation }) {
 
 /** Saves as the user types; leaving the field (blur, Esc) ends editing. */
 export function NoteEditor({ highlight, onDone, autoFocus = true }: { highlight: Highlight; onDone?: () => void; autoFocus?: boolean }) {
+  const session = useSession()
   const [text, setText] = useState(highlight.note)
   const ref = useRef<HTMLTextAreaElement>(null)
 
@@ -100,7 +103,7 @@ export function NoteEditor({ highlight, onDone, autoFocus = true }: { highlight:
   }, [autoFocus])
 
   // Unmounting (popover closed, page turned) must not lose the last keystrokes.
-  useEffect(() => () => flushNote(), [highlight.id])
+  useEffect(() => () => session.flushNote(), [session, highlight.id])
 
   const resize = () => {
     const area = ref.current
@@ -120,7 +123,7 @@ export function NoteEditor({ highlight, onDone, autoFocus = true }: { highlight:
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => {
         setText(e.target.value)
-        draftNote(highlight.id, e.target.value)
+        session.draftNote(highlight.id, e.target.value)
       }}
       onBlur={() => onDone?.()}
       onKeyDown={(e) => {
