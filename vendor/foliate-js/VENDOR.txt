@@ -1,0 +1,2 @@
+Source: https://github.com/johnfactotum/foliate-js @ 78914aef4466eb960965702401634c2cb348e9b1 (MIT)
+Local changes: removed pdf.js, vendor/pdfjs and the PDF branch of makeBook in view.js. Lumen renders PDF through its own pdfjs-dist adapter.

@@ -1,0 +1,107 @@
+import { randomUUID } from 'node:crypto'
+import { BrowserWindow, dialog, ipcMain, shell, webContents } from 'electron'
+import { IPC } from '@shared/api'
+import { BOOK_EXTENSIONS } from '@shared/formats'
+import type { Locator, ReadingContext, Settings } from '@shared/model'
+import type { Library } from './library'
+import type { ReaderBridge } from './mcp'
+
+const VISIBLE_TEXT_TIMEOUT_MS = 3000
+
+/** Connects the library to the renderer and implements the reader side of the MCP bridge. */
+export function registerIpc(library: Library, getWindow: () => BrowserWindow | undefined) {
+  const broadcast = (channel: string, ...args: unknown[]) => {
+    for (const contents of webContents.getAllWebContents()) contents.send(channel, ...args)
+  }
+  library.on('documents', () => broadcast(IPC.libraryChanged, library.documents()))
+  library.on('annotations', (docId) => broadcast(IPC.annotationsChanged, docId))
+
+  const importPaths = async (paths: string[]) => {
+    const docs = []
+    for (const path of paths) docs.push(await library.importFile(path))
+    return docs
+  }
+
+  ipcMain.handle(IPC.libraryList, () => library.documents())
+  ipcMain.handle(IPC.libraryPick, async () => {
+    const window = getWindow()
+    const options: Electron.OpenDialogOptions = {
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Books', extensions: [...BOOK_EXTENSIONS] }],
+    }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? [] : importPaths(result.filePaths)
+  })
+  ipcMain.handle(IPC.libraryImport, (_e, paths: string[]) => importPaths(paths))
+  ipcMain.handle(IPC.libraryRemove, (_e, docId: string) => library.remove(docId))
+  ipcMain.handle(IPC.libraryOpen, (_e, docId: string) => library.markOpened(docId))
+  ipcMain.handle(IPC.libraryUpdateInfo, (_e, docId: string, info: { title: string; author: string }) =>
+    library.updateInfo(docId, info),
+  )
+  ipcMain.handle(IPC.librarySaveCover, (_e, docId: string, png: Uint8Array) => library.saveCover(docId, png))
+  ipcMain.on(IPC.librarySaveLocation, (_e, docId: string, location: Locator | undefined) =>
+    library.setLocation(docId, location),
+  )
+
+  ipcMain.handle(IPC.annotationsList, (_e, docId: string) => library.annotations(docId))
+  ipcMain.handle(IPC.annotationsSave, (_e, annotation: unknown) => library.saveAnnotation(annotation))
+  ipcMain.handle(IPC.annotationsRemove, (_e, docId: string, annotationId: string) =>
+    library.removeAnnotation(docId, annotationId),
+  )
+
+  ipcMain.handle(IPC.settingsGet, () => library.settings())
+  ipcMain.handle(IPC.settingsSet, (_e, patch: Partial<Settings>) => library.updateSettings(patch))
+
+  ipcMain.on(IPC.shellOpenExternal, (_e, url: string) => {
+    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)
+  })
+
+  // ------------------------------------------------------------ reader bridge
+
+  let context: ReadingContext | null = null
+  ipcMain.on(IPC.readingReport, (_e, next: ReadingContext | null) => {
+    context = next
+  })
+
+  const pending = new Map<string, (text: string) => void>()
+  ipcMain.on(IPC.readingVisibleTextReply, (_e, requestId: string, text: string) => {
+    pending.get(requestId)?.(text)
+    pending.delete(requestId)
+  })
+
+  const bridge: ReaderBridge = {
+    context: () => context,
+    visibleText: () => {
+      const window = getWindow()
+      if (!window) return Promise.resolve('')
+      const requestId = randomUUID()
+      return new Promise<string>((resolve) => {
+        pending.set(requestId, resolve)
+        window.webContents.send(IPC.readingVisibleTextRequest, requestId)
+        setTimeout(() => {
+          if (pending.delete(requestId)) resolve('')
+        }, VISIBLE_TEXT_TIMEOUT_MS)
+      })
+    },
+    reveal: async (docId, annotationId) => reveal({ docId, annotationId }),
+  }
+
+  const reveal = (target: { docId: string; annotationId?: string }) => {
+    const window = getWindow()
+    if (!window) return
+    if (window.isMinimized()) window.restore()
+    window.show()
+    window.focus()
+    window.webContents.send(IPC.readingReveal, target)
+  }
+
+  /** Opens files passed on the command line or by the OS. */
+  const openPaths = async (paths: string[]) => {
+    const books = paths.filter((path) => BOOK_EXTENSIONS.some((ext) => path.toLowerCase().endsWith(`.${ext}`)))
+    const docs = await importPaths(books)
+    const last = docs.at(-1)
+    if (last) reveal({ docId: last.id })
+  }
+
+  return { bridge, openPaths }
+}

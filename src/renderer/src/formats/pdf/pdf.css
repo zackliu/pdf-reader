@@ -1,0 +1,68 @@
+.lumen-pdf {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  outline: none;
+  background: var(--reader-bg);
+}
+
+.lumen-pdf .pdfViewer .page {
+  margin: 12px auto;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12), 0 4px 16px rgb(0 0 0 / 0.08);
+}
+
+/* One screen per page: the gap around the page is the container's inset, so pdf.js's page-fit
+   (computed from the container height) fits the page exactly and nothing scrolls. */
+.lumen-pdf[data-layout='paginated'] {
+  inset: 16px 0;
+}
+
+.lumen-pdf[data-layout='paginated'] .pdfViewer .page {
+  margin-block: 0;
+}
+
+.lumen-pdf .pdfViewer .spread .page {
+  margin-inline: 0;
+}
+
+.lumen-pdf[data-theme='dark'] .canvasWrapper {
+  filter: invert(0.88) hue-rotate(180deg);
+}
+
+.lumen-pdf[data-theme='sepia'] .canvasWrapper {
+  filter: sepia(0.35) saturate(1.1) brightness(0.97);
+}
+
+.lumen-pdf .textLayer ::selection {
+  background: rgb(0 100 255 / 0.28);
+}
+
+.lumen-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+
+.lumen-pdf[data-theme='dark'] .lumen-marks {
+  mix-blend-mode: screen;
+  opacity: 0.55;
+}
+
+.lumen-marks > div {
+  position: absolute;
+  border-radius: 2px;
+}
+
+.lumen-mark {
+  opacity: 0.55;
+}
+
+.lumen-search {
+  background: rgb(255 170 0 / 0.35);
+}
+
+.lumen-search.current {
+  background: rgb(255 120 0 / 0.6);
+  outline: 2px solid rgb(255 120 0);
+}

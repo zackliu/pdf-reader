@@ -1,0 +1,116 @@
+import { Check, Copy, MessageSquarePlus, Search, Trash2 } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { HIGHLIGHT_COLORS, type HighlightColor, type Highlight } from '@shared/model'
+import { HIGHLIGHT_FILL } from '../palette'
+import { IconButton, useDismiss } from '../ui/controls'
+import { NoteEditor } from './NotesPanel'
+import { closePopover, createHighlight, openSearch, removeAnnotation, updateHighlight, useReader, type Popover } from './session'
+
+const GAP = 10
+const TOP_LIMIT = 52
+
+/** The one floating card for text: it highlights a selection and edits an existing highlight. */
+export function AnnotationPopover() {
+  const popover = useReader((s) => s.popover)
+  const highlight = useReader((s) =>
+    s.popover?.kind === 'highlight'
+      ? s.annotations.find((a): a is Highlight => a.id === (s.popover as { id: string }).id && a.kind === 'highlight')
+      : undefined,
+  )
+  if (!popover) return null
+  if (popover.kind === 'highlight' && !highlight) return null
+  return <Card key={popover.kind === 'highlight' ? popover.id : 'selection'} popover={popover} highlight={highlight} />
+}
+
+function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' })
+  const [noteOpen, setNoteOpen] = useState(popover.kind === 'highlight' && (popover.editNote || !!highlight?.note))
+  const [focusNote, setFocusNote] = useState(popover.kind === 'highlight' && popover.editNote)
+  const [copied, setCopied] = useState(false)
+  const rect = popover.kind === 'selection' ? popover.selection.rect : popover.rect
+
+  useDismiss(ref, closePopover)
+
+  useLayoutEffect(() => {
+    const card = ref.current
+    if (!card) return
+    const { offsetWidth: width, offsetHeight: height } = card
+    const above = rect.top - GAP - height
+    const top = above >= TOP_LIMIT ? above : Math.min(rect.bottom + GAP, window.innerHeight - height - 8)
+    const left = Math.min(Math.max(8, rect.left + rect.width / 2 - width / 2), window.innerWidth - width - 8)
+    setStyle({ top, left })
+  }, [rect, noteOpen])
+
+  const quote = popover.kind === 'selection' ? popover.selection.quote.text : highlight!.quote.text
+  const copy = () => {
+    void navigator.clipboard.writeText(quote)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1200)
+  }
+
+  const pickColor = (color: HighlightColor) => {
+    if (popover.kind === 'selection') void createHighlight(popover.selection, color, false)
+    else void updateHighlight(highlight!.id, { color })
+  }
+
+  return (
+    <div
+      ref={ref}
+      className="annotation-card"
+      style={style}
+      // Pressing a button must not drop the text selection it acts on.
+      onMouseDown={(e) => {
+        if (!(e.target instanceof HTMLTextAreaElement)) e.preventDefault()
+      }}
+    >
+      <div className="annotation-row">
+        <div className="swatches">
+          {HIGHLIGHT_COLORS.map((color) => (
+            <button
+              key={color}
+              type="button"
+              title={color[0].toUpperCase() + color.slice(1)}
+              className={`swatch${highlight?.color === color ? ' selected' : ''}`}
+              style={{ ['--swatch' as string]: HIGHLIGHT_FILL[color] }}
+              onClick={() => pickColor(color)}
+            />
+          ))}
+        </div>
+        <span className="divider" />
+        <IconButton
+          label="Note"
+          active={noteOpen}
+          onClick={() => {
+            if (popover.kind === 'selection') void createHighlight(popover.selection, 'yellow', true)
+            else {
+              setNoteOpen(!noteOpen)
+              setFocusNote(true)
+            }
+          }}
+        >
+          <MessageSquarePlus size={17} />
+        </IconButton>
+        <IconButton label="Copy" onClick={copy}>
+          {copied ? <Check size={17} /> : <Copy size={17} />}
+        </IconButton>
+        {popover.kind === 'selection' ? (
+          <IconButton
+            label="Search for this"
+            onClick={() => {
+              closePopover()
+              openSearch(quote.replace(/\s+/g, ' ').trim().slice(0, 200))
+            }}
+          >
+            <Search size={17} />
+          </IconButton>
+        ) : (
+          <IconButton label="Delete highlight" onClick={() => void removeAnnotation(highlight!.id)}>
+            <Trash2 size={17} />
+          </IconButton>
+        )}
+      </div>
+      {highlight && noteOpen && <NoteEditor highlight={highlight} autoFocus={focusNote} />}
+    </div>
+  )
+}

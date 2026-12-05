@@ -1,0 +1,51 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { IPC, type LumenApi } from '@shared/api'
+
+function subscribe<Args extends unknown[]>(channel: string, listener: (...args: Args) => void) {
+  const handler = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => listener(...(args as Args))
+  ipcRenderer.on(channel, handler)
+  return () => void ipcRenderer.off(channel, handler)
+}
+
+const api: LumenApi = {
+  library: {
+    list: () => ipcRenderer.invoke(IPC.libraryList),
+    pick: () => ipcRenderer.invoke(IPC.libraryPick),
+    importFiles: (files) => ipcRenderer.invoke(IPC.libraryImport, files.map((file) => webUtils.getPathForFile(file))),
+    remove: (docId) => ipcRenderer.invoke(IPC.libraryRemove, docId),
+    open: (docId) => ipcRenderer.invoke(IPC.libraryOpen, docId),
+    updateInfo: (docId, info) => ipcRenderer.invoke(IPC.libraryUpdateInfo, docId, info),
+    saveCover: (docId, png) => ipcRenderer.invoke(IPC.librarySaveCover, docId, png),
+    saveLocation: (docId, location) => ipcRenderer.send(IPC.librarySaveLocation, docId, location),
+    onChanged: (listener) => subscribe(IPC.libraryChanged, listener),
+  },
+  annotations: {
+    list: (docId) => ipcRenderer.invoke(IPC.annotationsList, docId),
+    save: (annotation) => ipcRenderer.invoke(IPC.annotationsSave, annotation),
+    remove: (docId, annotationId) => ipcRenderer.invoke(IPC.annotationsRemove, docId, annotationId),
+    onChanged: (listener) => subscribe(IPC.annotationsChanged, listener),
+  },
+  settings: {
+    get: () => ipcRenderer.invoke(IPC.settingsGet),
+    set: (patch) => ipcRenderer.invoke(IPC.settingsSet, patch),
+  },
+  reading: {
+    report: (context) => ipcRenderer.send(IPC.readingReport, context),
+    provideVisibleText: (provider) => {
+      ipcRenderer.removeAllListeners(IPC.readingVisibleTextRequest)
+      ipcRenderer.on(IPC.readingVisibleTextRequest, async (_event, requestId: string) => {
+        const text = await provider().catch(() => '')
+        ipcRenderer.send(IPC.readingVisibleTextReply, requestId, text)
+      })
+    },
+    onReveal: (listener) => subscribe(IPC.readingReveal, listener),
+  },
+  mcp: {
+    status: () => ipcRenderer.invoke(IPC.mcpStatus),
+  },
+  shell: {
+    openExternal: (url) => ipcRenderer.send(IPC.shellOpenExternal, url),
+  },
+}
+
+contextBridge.exposeInMainWorld('lumen', api)

@@ -1,0 +1,164 @@
+import { Bookmark, Check, ClipboardCopy, Highlighter, Pencil, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import type { Annotation, Highlight } from '@shared/model'
+import { HIGHLIGHT_FILL } from '../palette'
+import { IconButton } from '../ui/controls'
+import { navigate, removeAnnotation, updateHighlight, useReader } from './session'
+
+export function NotesPanel() {
+  const annotations = useReader((s) => s.annotations)
+  const doc = useReader((s) => s.doc)
+  const [copied, setCopied] = useState(false)
+
+  const copyAll = () => {
+    void navigator.clipboard.writeText(toMarkdown(doc?.title ?? '', annotations))
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
+  return (
+    <aside className="side-panel right notes" aria-label="Highlights and notes">
+      <div className="panel-head">
+        <span className="panel-title">Notes</span>
+        <span className="panel-count">{annotations.length || ''}</span>
+        <IconButton label="Copy all as Markdown" disabled={!annotations.length} onClick={copyAll}>
+          {copied ? <Check size={16} /> : <ClipboardCopy size={16} />}
+        </IconButton>
+      </div>
+      {annotations.length === 0 ? (
+        <div className="notes-empty">
+          <Highlighter size={28} />
+          <span>Select text to highlight</span>
+        </div>
+      ) : (
+        <div className="note-list">
+          {annotations.map((a) => (a.kind === 'highlight' ? <HighlightCard key={a.id} highlight={a} /> : <BookmarkCard key={a.id} annotation={a} />))}
+        </div>
+      )}
+    </aside>
+  )
+}
+
+function where(annotation: Annotation) {
+  const { page, section } = annotation.locator
+  return [section, page && `p. ${page}`].filter(Boolean).join(' · ')
+}
+
+function HighlightCard({ highlight }: { highlight: Highlight }) {
+  const [editing, setEditing] = useState(false)
+  return (
+    <div className="note-card" onClick={() => void navigate({ anchor: highlight.locator.anchor })}>
+      <div className="note-quote" style={{ borderColor: HIGHLIGHT_FILL[highlight.color] }}>
+        {highlight.quote.text}
+      </div>
+      {editing ? (
+        <NoteEditor highlight={highlight} onDone={() => setEditing(false)} />
+      ) : (
+        highlight.note && <div className="note-text">{highlight.note}</div>
+      )}
+      <div className="note-meta">
+        <span className="note-where">{where(highlight)}</span>
+        <span className="note-actions" onClick={(e) => e.stopPropagation()}>
+          <IconButton label="Edit note" onClick={() => setEditing(true)}>
+            <Pencil size={14} />
+          </IconButton>
+          <IconButton label="Delete" onClick={() => void removeAnnotation(highlight.id)}>
+            <Trash2 size={14} />
+          </IconButton>
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function BookmarkCard({ annotation }: { annotation: Annotation }) {
+  return (
+    <div className="note-card bookmark" onClick={() => void navigate({ anchor: annotation.locator.anchor })}>
+      <div className="note-meta">
+        <Bookmark size={14} fill="currentColor" className="bookmark-icon" />
+        <span className="note-where">{where(annotation) || `${Math.round(annotation.locator.fraction * 100)}%`}</span>
+        <span className="note-actions" onClick={(e) => e.stopPropagation()}>
+          <IconButton label="Delete" onClick={() => void removeAnnotation(annotation.id)}>
+            <Trash2 size={14} />
+          </IconButton>
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/** Writes through as the user types; leaving the field (blur, Esc) ends editing. */
+export function NoteEditor({ highlight, onDone, autoFocus = true }: { highlight: Highlight; onDone?: () => void; autoFocus?: boolean }) {
+  const [text, setText] = useState(highlight.note)
+  const saved = useRef(highlight.note)
+  const ref = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    if (!autoFocus) return
+    const area = ref.current
+    area?.focus()
+    area?.setSelectionRange(area.value.length, area.value.length)
+  }, [autoFocus])
+
+  useEffect(() => {
+    if (text === saved.current) return
+    const timer = setTimeout(() => {
+      saved.current = text
+      void updateHighlight(highlight.id, { note: text })
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [text, highlight.id])
+
+  // Unmounting (popover closed, page turned) must not lose the last keystrokes.
+  const latest = useRef(text)
+  latest.current = text
+  useEffect(
+    () => () => {
+      if (latest.current !== saved.current) void updateHighlight(highlight.id, { note: latest.current })
+    },
+    [highlight.id],
+  )
+
+  const resize = () => {
+    const area = ref.current
+    if (!area) return
+    area.style.height = 'auto'
+    area.style.height = `${area.scrollHeight}px`
+  }
+  useEffect(resize, [text])
+
+  return (
+    <textarea
+      ref={ref}
+      className="note-editor"
+      value={text}
+      placeholder="Add a note…"
+      rows={2}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => onDone?.()}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && onDone) {
+          e.preventDefault()
+          e.stopPropagation()
+          onDone()
+        }
+      }}
+    />
+  )
+}
+
+function toMarkdown(title: string, annotations: Annotation[]) {
+  const lines = [`# ${title}`, '']
+  for (const a of annotations) {
+    if (a.kind === 'bookmark') {
+      lines.push(`- Bookmark: ${where(a)}`, '')
+      continue
+    }
+    lines.push(`> ${a.quote.text.replace(/\n+/g, ' ')}`, '')
+    if (a.note) lines.push(a.note, '')
+    const at = where(a)
+    if (at) lines.push(`— ${at}`, '')
+  }
+  return lines.join('\n')
+}
