@@ -82,9 +82,12 @@ export function findMatches(text: string, query: string, options: { matchCase: b
 
 /** Text around a match for result lists, trimmed to whole words where possible. */
 export function excerptOf(text: string, match: TextMatch, radius = 50) {
-  let before = text.slice(Math.max(0, match.start - radius), match.start)
-  let after = text.slice(match.end, match.end + radius)
-  if (match.start - radius > 0) before = '…' + before.replace(/^\S*\s/, '')
-  if (match.end + radius < text.length) after = after.replace(/\s\S*$/, '') + '…'
+  const from = Math.max(0, match.start - radius)
+  const to = Math.min(text.length, match.end + radius)
+  let before = text.slice(from, match.start)
+  let after = text.slice(match.end, to)
+  const cutsWord = (at: number) => /\S/.test(text[at - 1] ?? ' ') && /\S/.test(text[at] ?? ' ')
+  if (from > 0) before = '…' + (cutsWord(from) ? before.replace(/^\S*\s/, '') : before)
+  if (to < text.length) after = (cutsWord(to) ? after.replace(/\s\S*$/, '') : after) + '…'
   return { before, match: text.slice(match.start, match.end), after }
 }

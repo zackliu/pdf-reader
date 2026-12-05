@@ -1,0 +1,106 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Library, UnsupportedFileError } from './library'
+import { startMcpHttpServer, type McpHttpServer } from './mcp'
+
+let dir: string
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'lumen-test-'))
+})
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+async function bookFile(name: string, content = 'book content') {
+  const path = join(dir, name)
+  await writeFile(path, content)
+  return path
+}
+
+function highlight(docId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    kind: 'highlight',
+    id: 'h1',
+    docId,
+    locator: { anchor: 'pdf:{"p":1}', fraction: 0.4, section: 'Chapter 2' },
+    quote: { text: 'multi-head attention', before: 'uses ', after: ' to' },
+    color: 'yellow',
+    note: 'key idea',
+    createdAt: '2024-01-01T00:00:00.000Z',
+    updatedAt: '2024-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+describe('Library', () => {
+  it('keeps books and annotations across restarts, in reading order', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    const doc = await library.importFile(await bookFile('Attention.pdf'))
+    expect(doc).toMatchObject({ title: 'Attention', format: 'pdf' })
+    await library.saveAnnotation(highlight(doc.id))
+    await library.saveAnnotation(highlight(doc.id, { id: 'h0', locator: { anchor: 'pdf:{"p":0}', fraction: 0.1 } }))
+
+    const reloaded = await Library.load(join(dir, 'data'))
+    expect(reloaded.documents().map((d) => d.id)).toEqual([doc.id])
+    expect(reloaded.annotations(doc.id).map((a) => a.id)).toEqual(['h0', 'h1'])
+  })
+
+  it('recognizes a moved book by content and keeps its annotations after removal and re-import', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    const doc = await library.importFile(await bookFile('a.epub', 'same bytes'))
+    await library.saveAnnotation(highlight(doc.id))
+    await library.remove(doc.id)
+    const again = await library.importFile(await bookFile('renamed.epub', 'same bytes'))
+    expect(again.id).toBe(doc.id)
+    expect(again.fileName).toBe('renamed.epub')
+    expect(library.annotations(doc.id)).toHaveLength(1)
+  })
+
+  it('rejects unsupported files and malformed annotations', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    await expect(library.importFile(await bookFile('notes.txt'))).rejects.toBeInstanceOf(UnsupportedFileError)
+    const doc = await library.importFile(await bookFile('b.pdf'))
+    await expect(library.saveAnnotation(highlight(doc.id, { color: 'orange' }))).rejects.toThrow()
+    await expect(library.saveAnnotation(highlight('unknown-doc'))).rejects.toThrow()
+    expect(library.annotations(doc.id)).toEqual([])
+  })
+})
+
+describe('MCP server', () => {
+  let library: Library
+  let server: McpHttpServer
+
+  beforeEach(async () => {
+    library = await Library.load(join(dir, 'data'))
+    const doc = await library.importFile(await bookFile('Attention.pdf'))
+    await library.saveAnnotation(highlight(doc.id))
+    server = await startMcpHttpServer(library, { context: () => null, visibleText: async () => '', reveal: async () => {} }, 0)
+  })
+
+  afterEach(() => server.close())
+
+  const call = (body: unknown, headers: Record<string, string> = {}) =>
+    fetch(server.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...(body as object) }),
+    })
+
+  it('serves the user\'s notes to an agent', async () => {
+    const response = await call({ method: 'tools/call', params: { name: 'get_annotations', arguments: { notesOnly: true } } })
+    expect(response.status).toBe(200)
+    const { result } = await response.json()
+    const payload = JSON.parse(result.content[0].text)
+    expect(payload.total).toBe(1)
+    expect(payload.annotations[0]).toMatchObject({ text: 'multi-head attention', note: 'key idea', documentTitle: 'Attention' })
+  })
+
+  it('refuses requests from web pages', async () => {
+    const response = await call({ method: 'tools/list' }, { Origin: 'https://example.com' })
+    expect(response.status).toBe(403)
+  })
+})
