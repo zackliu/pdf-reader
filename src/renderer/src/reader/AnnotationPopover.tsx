@@ -24,7 +24,8 @@ export function AnnotationPopover() {
 
 function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight }) {
   const ref = useRef<HTMLDivElement>(null)
-  const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' })
+  // Hidden until placed; opacity (not visibility) so the note field can take focus on mount.
+  const [style, setStyle] = useState<CSSProperties>({ opacity: 0 })
   const [noteOpen, setNoteOpen] = useState(popover.kind === 'highlight' && (popover.editNote || !!highlight?.note))
   const [focusNote, setFocusNote] = useState(popover.kind === 'highlight' && popover.editNote)
   const [copied, setCopied] = useState(false)

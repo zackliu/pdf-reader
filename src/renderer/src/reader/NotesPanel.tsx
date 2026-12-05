@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Annotation, Highlight } from '@shared/model'
 import { HIGHLIGHT_FILL } from '../palette'
 import { IconButton } from '../ui/controls'
-import { navigate, removeAnnotation, updateHighlight, useReader } from './session'
+import { draftNote, flushNote, navigate, removeAnnotation, useReader } from './session'
 
 export function NotesPanel() {
   const annotations = useReader((s) => s.annotations)
@@ -87,10 +87,9 @@ function BookmarkCard({ annotation }: { annotation: Annotation }) {
   )
 }
 
-/** Writes through as the user types; leaving the field (blur, Esc) ends editing. */
+/** Saves as the user types; leaving the field (blur, Esc) ends editing. */
 export function NoteEditor({ highlight, onDone, autoFocus = true }: { highlight: Highlight; onDone?: () => void; autoFocus?: boolean }) {
   const [text, setText] = useState(highlight.note)
-  const saved = useRef(highlight.note)
   const ref = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -100,24 +99,8 @@ export function NoteEditor({ highlight, onDone, autoFocus = true }: { highlight:
     area?.setSelectionRange(area.value.length, area.value.length)
   }, [autoFocus])
 
-  useEffect(() => {
-    if (text === saved.current) return
-    const timer = setTimeout(() => {
-      saved.current = text
-      void updateHighlight(highlight.id, { note: text })
-    }, 400)
-    return () => clearTimeout(timer)
-  }, [text, highlight.id])
-
   // Unmounting (popover closed, page turned) must not lose the last keystrokes.
-  const latest = useRef(text)
-  latest.current = text
-  useEffect(
-    () => () => {
-      if (latest.current !== saved.current) void updateHighlight(highlight.id, { note: latest.current })
-    },
-    [highlight.id],
-  )
+  useEffect(() => () => flushNote(), [highlight.id])
 
   const resize = () => {
     const area = ref.current
@@ -135,7 +118,10 @@ export function NoteEditor({ highlight, onDone, autoFocus = true }: { highlight:
       placeholder="Add a note…"
       rows={2}
       onClick={(e) => e.stopPropagation()}
-      onChange={(e) => setText(e.target.value)}
+      onChange={(e) => {
+        setText(e.target.value)
+        draftNote(highlight.id, e.target.value)
+      }}
       onBlur={() => onDone?.()}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && onDone) {

@@ -43,12 +43,19 @@ export function ReaderScreen({ book }: { book: OpenBook }) {
     let disposed = false
     let opened: DocumentView | undefined
     let detach: (() => void) | undefined
+    let stopProviding: (() => void) | undefined
     setStatus({ kind: 'loading' })
     document.title = doc.title
+
+    const saveCover = async (view: DocumentView) => {
+      const image = await view.cover()
+      if (image && !disposed) await lumen.library.saveCover(doc.id, await coverPng(image))
+    }
 
     const run = async () => {
       const annotations = await lumen.annotations.list(doc.id)
       const adapter = await adapterFor(doc.format)
+      if (disposed) return
       const view = await adapter.open({ url: bookUrl(doc), fileName: doc.fileName }, hostRef.current!)
       if (disposed) return view.destroy()
       opened = view
@@ -58,15 +65,13 @@ export function ReaderScreen({ book }: { book: OpenBook }) {
       await view.start(reveal?.locator ?? doc.location)
       if (disposed) return
       setStatus({ kind: 'ready' })
-      lumen.reading.provideVisibleText(() => view.visibleText())
+      stopProviding = lumen.reading.provideVisibleText(() => view.visibleText())
 
       const { title, author } = view.metadata
       document.title = title
       if (title !== doc.title || author !== doc.author) void lumen.library.updateInfo(doc.id, { title, author })
-      if (!doc.hasCover) {
-        const image = await view.cover()
-        if (image && !disposed) await lumen.library.saveCover(doc.id, await coverPng(image))
-      }
+      // The library shows a placeholder until a cover exists; a book without a usable one still reads fine.
+      if (!doc.hasCover) saveCover(view).catch((error: unknown) => console.warn('Cover not saved:', error))
     }
     run().catch((error: unknown) => {
       if (!disposed) setStatus({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
@@ -74,6 +79,7 @@ export function ReaderScreen({ book }: { book: OpenBook }) {
 
     return () => {
       disposed = true
+      stopProviding?.()
       detach?.()
       opened?.destroy()
       document.title = 'Lumen'

@@ -59,9 +59,10 @@ export function handleBookProtocol(library: Library) {
   protocol.handle('book', (request) => {
     const url = new URL(request.url)
     const docId = url.pathname.split('/')[1] ?? ''
-    if (url.host === 'cover') return serveFile(library.coverPath(docId), request)
     const doc = library.get(docId)
-    if (url.host !== 'doc' || !doc) return new Response('Not found', { status: 404 })
+    if (!doc) return new Response('Not found', { status: 404 })
+    if (url.host === 'cover') return serveFile(library.coverPath(doc), request)
+    if (url.host !== 'doc') return new Response('Not found', { status: 404 })
     return serveFile(doc.filePath, request)
   })
 }

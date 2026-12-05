@@ -136,9 +136,10 @@ export class Library extends EventEmitter<{ documents: []; annotations: [docId: 
 
   /** Removes the book from the library. Its annotations stay on disk and return if the same book is added again. */
   async remove(docId: string) {
-    this.#data.documents = this.#data.documents.filter((doc) => doc.id !== docId)
+    const doc = this.require(docId)
+    this.#data.documents = this.#data.documents.filter((d) => d !== doc)
     this.#annotations.delete(docId)
-    await rm(this.coverPath(docId), { force: true })
+    await rm(this.coverPath(doc), { force: true })
     await this.#saveDocuments()
   }
 
@@ -156,14 +157,15 @@ export class Library extends EventEmitter<{ documents: []; annotations: [docId: 
     await this.#saveDocuments()
   }
 
-  coverPath(docId: string) {
-    return join(this.dir, 'covers', `${docId}.png`)
+  /** Paths are derived only from documents in the library, never from a caller's id string. */
+  coverPath(doc: DocumentRecord) {
+    return join(this.dir, 'covers', `${doc.id}.png`)
   }
 
   async saveCover(docId: string, png: Uint8Array) {
     const doc = this.require(docId)
     await mkdir(join(this.dir, 'covers'), { recursive: true })
-    await writeFile(this.coverPath(docId), png)
+    await writeFile(this.coverPath(doc), png)
     doc.hasCover = true
     await this.#saveDocuments()
   }
@@ -222,6 +224,7 @@ export class Library extends EventEmitter<{ documents: []; annotations: [docId: 
   }
 
   async removeAnnotation(docId: string, annotationId: string) {
+    this.require(docId)
     const list = this.annotations(docId).filter((a) => a.id !== annotationId)
     await this.#saveAnnotations(docId, list)
   }

@@ -153,9 +153,17 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
       iccUrl: '/pdfjs/iccs/',
       disableAutoFetch: true,
     })
-    const doc = await task.promise
+    const doc = await task.promise.catch(async (error: unknown) => {
+      await task.destroy()
+      throw error
+    })
     const view = new PdfDocumentView(host, task, doc)
-    await view.#load(source.fileName)
+    try {
+      await view.#load(source.fileName)
+    } catch (error) {
+      view.destroy()
+      throw error
+    }
     return view
   }
 
@@ -682,7 +690,10 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
     if (!spans) return
     const text = this.#texts.get(page)
     void text?.then((pageText) => {
-      if (layer.isConnected) this.#drawSearchMarks(view, layer, spans, pageText, searchMarks, place)
+      // The search may have been replaced or cleared while the page text loaded.
+      if (layer.isConnected && this.#search.get(page) === searchMarks) {
+        this.#drawSearchMarks(view, layer, spans, pageText, searchMarks, place)
+      }
     })
   }
 

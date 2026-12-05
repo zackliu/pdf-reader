@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -67,6 +67,14 @@ describe('Library', () => {
     await expect(library.saveAnnotation(highlight(doc.id, { color: 'orange' }))).rejects.toThrow()
     await expect(library.saveAnnotation(highlight('unknown-doc'))).rejects.toThrow()
     expect(library.annotations(doc.id)).toEqual([])
+  })
+
+  it('only touches files that belong to a known book', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    const outside = await bookFile('outside.png', 'not a cover')
+    await expect(library.remove('../../outside')).rejects.toThrow()
+    await expect(library.removeAnnotation('../outside', 'h1')).rejects.toThrow()
+    await expect(readFile(outside, 'utf8')).resolves.toBe('not a cover')
   })
 })
 

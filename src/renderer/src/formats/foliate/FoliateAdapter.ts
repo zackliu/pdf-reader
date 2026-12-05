@@ -66,6 +66,15 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
     this.toc = this.#buildToc(book.toc ?? [], '')
 
     const signal = this.#abort.signal
+    // Books never run code: inline scripts are refused by the app's CSP, script files are not loaded.
+    book.transformTarget?.addEventListener(
+      'load',
+      (e) => {
+        const detail = (e as CustomEvent<{ isScript: boolean; allow: boolean }>).detail
+        if (detail.isScript) detail.allow = false
+      },
+      { signal },
+    )
     view.addEventListener('relocate', (e) => this.#onRelocate((e as CustomEvent<FoliateLocation>).detail), { signal })
     view.addEventListener('load', (e) => this.#onLoad((e as CustomEvent<{ doc: Document; index: number }>).detail.doc), { signal })
     view.addEventListener('create-overlay', () => this.#redrawMarks(), { signal })
@@ -159,14 +168,16 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
     this.emit('relocate', {
       locator,
       tocId: location.tocItem?.href ? this.#tocIds.get(location.tocItem.href) : undefined,
-      label: loc ? `${loc.current + 1} / ${loc.total}` : `${Math.round(location.fraction * 100)}%`,
+      label: loc ? `${loc.current + 1} / ${loc.total}` : `${Math.round(locator.fraction * 100)}%`,
     })
   }
 
   #locatorOf(location: FoliateLocation): Locator {
+    // foliate divides by section sizes, which can be zero in books with empty sections.
+    const fraction = Number.isFinite(location.fraction) ? Math.min(1, Math.max(0, location.fraction)) : 0
     return {
       anchor: location.cfi,
-      fraction: location.fraction,
+      fraction,
       page: location.pageItem?.label ?? (location.location ? String(location.location.current + 1) : undefined),
       section: location.tocItem?.label?.trim(),
     }
@@ -371,17 +382,15 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
     if (!appearance) return
     const renderer = this.#view.renderer
     this.#host.style.background = THEME_CHROME[appearance.theme].background
-    if (this.#view.isFixedLayout) {
-      renderer.setStyles(themeCss(appearance.theme, 100, false))
-      return
-    }
+    // Fixed-layout pages are shown as published; only the surround follows the theme.
+    if (this.#view.isFixedLayout) return
     renderer.setAttribute('flow', appearance.layout)
     renderer.setAttribute('animated', '')
     renderer.setAttribute('margin', '56px')
     renderer.setAttribute('gap', '6%')
     renderer.setAttribute('max-inline-size', '680px')
     renderer.setAttribute('max-column-count', '2')
-    renderer.setStyles(themeCss(appearance.theme, appearance.fontScale, true))
+    renderer.setStyles(themeCss(appearance.theme, appearance.fontScale))
   }
 
   zoom(command: ZoomCommand) {
@@ -402,8 +411,10 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
   destroy() {
     this.#abort.abort()
     this.removeAllListeners()
+    const { book } = this.#view
     this.#view.close()
     this.#view.remove()
+    book?.destroy?.()
   }
 }
 
@@ -413,17 +424,13 @@ function toWindowRect(doc: Document, rect: DOMRect): DOMRect {
   return new DOMRect(rect.x + (frame?.x ?? 0), rect.y + (frame?.y ?? 0), rect.width, rect.height)
 }
 
-function themeCss(theme: Theme, fontScale: number, reflowable: boolean) {
+function themeCss(theme: Theme, fontScale: number) {
   const { background, foreground } = THEME_CHROME[theme]
   const forceColors =
     theme === 'light'
       ? ''
       : `body *:not(img):not(svg):not(svg *) { color: inherit !important; background-color: transparent !important; border-color: currentColor !important; }`
   const link = theme === 'dark' ? '#8ab4f8' : theme === 'sepia' ? '#8a4b1d' : '#1a5fb4'
-  const text = reflowable
-    ? `html { font-size: ${fontScale}% !important; }
-       p, li, blockquote, dd { line-height: 1.6; hyphens: auto; widows: 2; orphans: 2; }`
-    : ''
   return `
     html { color-scheme: ${theme === 'dark' ? 'dark' : 'light'}; background: ${background} !important; color: ${foreground} !important; }
     body { background: transparent !important; color: inherit !important; }
@@ -431,7 +438,8 @@ function themeCss(theme: Theme, fontScale: number, reflowable: boolean) {
     ::selection { background: rgb(0 100 255 / 0.28); }
     ${theme === 'dark' ? 'img { filter: brightness(0.9); }' : ''}
     ${forceColors}
-    ${text}`
+    html { font-size: ${fontScale}% !important; }
+    p, li, blockquote, dd { line-height: 1.6; hyphens: auto; widows: 2; orphans: 2; }`
 }
 
 function textOf(value: string | Record<string, string> | undefined): string {

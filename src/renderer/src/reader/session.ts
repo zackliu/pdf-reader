@@ -74,6 +74,10 @@ const set = useReader.setState
 
 let searchAbort: AbortController | null = null
 
+/** Note text typed but not yet saved; saved when typing pauses, and at once when the editor or the book closes. */
+let pendingNote: { id: string; text: string; timer: ReturnType<typeof setTimeout> } | null = null
+const NOTE_SAVE_DELAY_MS = 400
+
 // ------------------------------------------------------------------ lifecycle
 
 export function attach(doc: DocumentRecord, view: DocumentView, annotations: Annotation[]) {
@@ -99,12 +103,16 @@ export function attach(doc: DocumentRecord, view: DocumentView, annotations: Ann
     view.on('zoom', (zoom) => set({ zoom })),
   ]
   const offAnnotations = lumen.annotations.onChanged(async (docId) => {
-    if (docId === doc.id) set({ annotations: inReadingOrder(view, await lumen.annotations.list(doc.id)) })
+    if (docId !== doc.id) return
+    const stored = await lumen.annotations.list(doc.id)
+    if (get().view === view) set({ annotations: inReadingOrder(view, stored) })
   })
   return () => {
+    flushNote()
     for (const off of offs) off()
     offAnnotations()
     searchAbort?.abort()
+    searchAbort = null
     set({ doc: null, view: null, position: null, annotations: [], popover: null, back: null, zoom: null, search: emptySearch })
     lumen.reading.report(null)
   }
@@ -218,6 +226,20 @@ export async function updateHighlight(id: string, patch: Partial<Pick<Highlight,
   await persist(lumen.annotations.save(next))
 }
 
+export function draftNote(id: string, text: string) {
+  if (pendingNote && pendingNote.id !== id) flushNote()
+  if (pendingNote) clearTimeout(pendingNote.timer)
+  pendingNote = { id, text, timer: setTimeout(flushNote, NOTE_SAVE_DELAY_MS) }
+}
+
+export function flushNote() {
+  const note = pendingNote
+  if (!note) return
+  clearTimeout(note.timer)
+  pendingNote = null
+  void updateHighlight(note.id, { note: note.text })
+}
+
 export async function removeAnnotation(id: string) {
   const { doc, popover } = get()
   if (!doc) return
@@ -276,6 +298,8 @@ export async function runSearch(query: string, options: SearchOptions) {
       set((state) => ({ search: { ...state.search, hits, progress: step.progress } }))
       if (hits.length >= MAX_SEARCH_HITS) break
     }
+  } catch (error) {
+    if (!abort.signal.aborted) throw error
   } finally {
     if (searchAbort === abort) {
       abort.abort()

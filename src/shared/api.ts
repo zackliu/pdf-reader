@@ -28,8 +28,8 @@ export interface LumenApi {
   }
   reading: {
     report(context: ReadingContext | null): void
-    /** Registers the provider the main process calls when an agent asks for the visible text. */
-    provideVisibleText(provider: () => Promise<string>): void
+    /** Registers the provider the main process calls when an agent asks for the visible text; returns its removal. */
+    provideVisibleText(provider: () => Promise<string>): () => void
     /** Requests from outside the reader (MCP, OS file open) to show a book, optionally at an annotation. */
     onReveal(listener: (target: { docId: string; annotationId?: string }) => void): () => void
   }

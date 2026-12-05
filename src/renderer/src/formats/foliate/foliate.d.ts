@@ -34,6 +34,10 @@ declare module '@foliate/view.js' {
     rendition?: { layout?: string }
     sections: { linear?: string }[]
     getCover?(): Promise<Blob | null>
+    /** Revokes the blob URLs the book created for its sections and resources. */
+    destroy?(): void
+    /** EPUB: dispatches `load` with `{ isScript, allow }` before each resource is loaded. */
+    transformTarget?: EventTarget
   }
 
   export interface FoliateLocation {
@@ -48,6 +52,7 @@ declare module '@foliate/view.js' {
 
   export interface FoliateRenderer extends HTMLElement {
     getContents(): { index: number; doc: Document; overlayer?: unknown }[]
+    /** Reflowable renderer (paginator) only; the fixed-layout renderer shows pages as published. */
     setStyles(styles: string | [string, string]): void
     next(): Promise<void>
     prev(): Promise<void>
