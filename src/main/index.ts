@@ -64,6 +64,7 @@ async function main() {
       y: windowState.y,
       minWidth: 560,
       minHeight: 420,
+      icon: join(import.meta.dirname, '../../resources', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
       show: false,
       backgroundColor: chrome.background,
       titleBarStyle: 'hidden',
