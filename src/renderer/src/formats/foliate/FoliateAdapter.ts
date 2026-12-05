@@ -82,6 +82,7 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
     view.addEventListener('show-annotation', (e) => this.#onShowAnnotation((e as CustomEvent).detail), { signal })
     view.addEventListener('link', () => this.#reportJump(), { signal })
     view.addEventListener('wheel', (e) => this.#onWheel(e), { signal, passive: false })
+    view.renderer.addEventListener('zoom', (e) => this.#onZoom((e as CustomEvent<number>).detail), { signal })
   }
 
   static async open(source: BookSource, host: HTMLElement) {
@@ -140,6 +141,7 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
     let index = 0
     while (index + 1 < fractions.length && fractions[index + 1] <= fraction) index++
     const section = this.#view.getProgressOf(index).tocItem?.label
+    if (this.#view.isFixedLayout) return { section, page: String(index + 1) }
     const total = this.#view.lastLocation?.location?.total
     return { section, page: total ? String(Math.max(1, Math.round(fraction * total))) : undefined }
   }
@@ -164,21 +166,28 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
 
   #onRelocate(location: FoliateLocation) {
     const locator = this.#locatorOf(location)
-    const { location: loc } = location
+    const position = this.#positionOf(location)
     this.emit('relocate', {
       locator,
       tocId: location.tocItem?.href ? this.#tocIds.get(location.tocItem.href) : undefined,
-      label: loc ? `${loc.current + 1} / ${loc.total}` : `${Math.round(locator.fraction * 100)}%`,
+      label: position ? `${position.current} / ${position.total}` : `${Math.round(locator.fraction * 100)}%`,
     })
+  }
+
+  /** Fixed-layout books count their pages (one per section); reflowable books count foliate's text-length locations. */
+  #positionOf(location: FoliateLocation) {
+    const count = this.#view.isFixedLayout ? location.section : location.location
+    return count && { current: count.current + 1, total: count.total }
   }
 
   #locatorOf(location: FoliateLocation): Locator {
     // foliate divides by section sizes, which can be zero in books with empty sections.
     const fraction = Number.isFinite(location.fraction) ? Math.min(1, Math.max(0, location.fraction)) : 0
+    const position = this.#positionOf(location)
     return {
       anchor: location.cfi,
       fraction,
-      page: location.pageItem?.label ?? (location.location ? String(location.location.current + 1) : undefined),
+      page: location.pageItem?.label ?? (position ? String(position.current) : undefined),
       section: location.tocItem?.label?.trim(),
     }
   }
@@ -396,12 +405,18 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
   zoom(command: ZoomCommand) {
     if (!this.#view.isFixedLayout) return
     if (command === 'in' || command === 'out') {
-      this.#zoom = command === 'in' ? this.#zoom * ZOOM_STEP : this.#zoom / ZOOM_STEP
-      this.#view.renderer.setAttribute('zoom', String(this.#zoom))
+      const scale = command === 'in' ? this.#zoom * ZOOM_STEP : this.#zoom / ZOOM_STEP
+      this.#view.renderer.setAttribute('zoom', String(scale))
     } else {
-      this.#zoom = 1
       this.#view.renderer.setAttribute('zoom', command)
     }
+  }
+
+  /** The renderer reports the scale it actually drew at, including the one a fit mode works out. */
+  #onZoom(scale: number) {
+    if (scale === this.#zoom) return
+    this.#zoom = scale
+    this.emit('zoom', Math.round(scale * 100))
   }
 
   async cover() {
