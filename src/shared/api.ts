@@ -1,4 +1,4 @@
-import type { Annotation, DocumentRecord, McpStatus, ReadingContext, Settings } from './model'
+import type { Annotation, DocumentRecord, Highlight, McpStatus, ReadingContext, Relocation, Settings } from './model'
 
 /** The API the preload script exposes to the renderer as `window.lumen`. */
 export interface LumenApi {
@@ -8,17 +8,22 @@ export interface LumenApi {
     pick(): Promise<DocumentRecord[]>
     importFiles(files: File[]): Promise<DocumentRecord[]>
     remove(docId: string): Promise<void>
-    /** Marks the document opened now and returns its record. */
-    open(docId: string): Promise<DocumentRecord>
+    /** Marks the document opened now, after checking its file: `missing` when the file is gone. */
+    open(docId: string): Promise<{ doc: DocumentRecord; missing: boolean }>
     updateInfo(docId: string, info: { title: string; author: string }): Promise<void>
     saveCover(docId: string, png: Uint8Array): Promise<void>
-    saveLocation(docId: string, location: DocumentRecord['location']): void
+    /** Saves the reading position in the version of the file with fingerprint print. */
+    saveLocation(docId: string, print: string, location: DocumentRecord['location']): void
     onChanged(listener: (docs: DocumentRecord[]) => void): () => void
   }
   annotations: {
     list(docId: string): Promise<Annotation[]>
-    save(annotation: Annotation): Promise<Annotation>
+    add(annotation: Annotation): Promise<Annotation>
+    /** Changes the colour or note of a highlight. */
+    update(docId: string, annotationId: string, patch: Partial<Pick<Highlight, 'color' | 'note'>>): Promise<void>
     remove(docId: string, annotationId: string): Promise<void>
+    /** Stores where annotations were found in the version of the book with fingerprint `print`. */
+    relocate(docId: string, print: string, results: Relocation[]): Promise<void>
     /** Fires whenever the annotations of a document change. */
     onChanged(listener: (docId: string) => void): () => void
   }
@@ -42,9 +47,9 @@ export interface LumenApi {
   }
 }
 
-/** Book bytes are served by the `book:` protocol. */
-export const bookUrl = (doc: Pick<DocumentRecord, 'id' | 'fileName'>) =>
-  `book://doc/${doc.id}/${encodeURIComponent(doc.fileName)}`
+/** Book bytes are served by the `book:` protocol; the fingerprint tells versions of the file apart. */
+export const bookUrl = (doc: Pick<DocumentRecord, 'id' | 'fileName' | 'fingerprint'>) =>
+  `book://doc/${doc.id}/${encodeURIComponent(doc.fileName)}?v=${doc.fingerprint}`
 
 export const coverUrl = (doc: Pick<DocumentRecord, 'id' | 'openedAt'>) =>
   `book://cover/${doc.id}?v=${encodeURIComponent(doc.openedAt)}`
@@ -60,8 +65,10 @@ export const IPC = {
   librarySaveLocation: 'library:save-location',
   libraryChanged: 'library:changed',
   annotationsList: 'annotations:list',
-  annotationsSave: 'annotations:save',
+  annotationsAdd: 'annotations:add',
+  annotationsUpdate: 'annotations:update',
   annotationsRemove: 'annotations:remove',
+  annotationsRelocate: 'annotations:relocate',
   annotationsChanged: 'annotations:changed',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',

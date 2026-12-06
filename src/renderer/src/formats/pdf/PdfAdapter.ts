@@ -4,7 +4,7 @@ import type { TextItem } from 'pdfjs-dist/types/src/display/api'
 import { EventBus, LinkTarget, PDFLinkService, PDFViewer, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import type { HighlightColor, Locator } from '@shared/model'
+import { QUOTE_CONTEXT_CHARS, type HighlightColor, type Locator } from '@shared/model'
 import { HIGHLIGHT_FILL } from '../../palette'
 import { Emitter } from '../emitter'
 import { WheelPager } from '../wheelPager'
@@ -68,7 +68,6 @@ interface SearchMark {
   rects?: Rect[]
 }
 
-const CONTEXT_CHARS = 200
 const WIDE_SPREAD_RATIO = 1.35
 /** Text at least this share of the largest size on page 1 belongs to the title. */
 const TITLE_HEIGHT_SHARE = 0.95
@@ -290,7 +289,7 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
       else this.#bus.on('pagesinit', () => resolve(), { once: true })
     })
     this.#applyLayout()
-    if (start) await this.goTo({ anchor: start.anchor })
+    if (start) await this.goTo(start.anchor ? { anchor: start.anchor } : { fraction: start.fraction })
     this.#onViewChanged()
   }
 
@@ -575,8 +574,8 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
       locator: this.#locatorFor(firstPart.page, within, encodeAnchor({ p: firstPart.page, segs })),
       quote: {
         text: pieces.join(' ').replace(/\s+/g, ' ').trim(),
-        before: firstText.slice(Math.max(0, firstPart.start - CONTEXT_CHARS), firstPart.start),
-        after: lastText.slice(lastPart.end, lastPart.end + CONTEXT_CHARS),
+        before: firstText.slice(Math.max(0, firstPart.start - QUOTE_CONTEXT_CHARS), firstPart.start),
+        after: lastText.slice(lastPart.end, lastPart.end + QUOTE_CONTEXT_CHARS),
       },
       rect: range.getBoundingClientRect(),
     }

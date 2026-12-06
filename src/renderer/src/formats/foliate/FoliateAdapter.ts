@@ -2,7 +2,7 @@ import '@foliate/view.js'
 import { compare as compareCfi } from '@foliate/epubcfi.js'
 import { Overlayer } from '@foliate/overlayer.js'
 import type { FoliateLocation, FoliateTocItem, View } from '@foliate/view.js'
-import type { HighlightColor, Locator, Theme } from '@shared/model'
+import { QUOTE_CONTEXT_CHARS, type HighlightColor, type Locator, type Theme } from '@shared/model'
 import { THEME_CHROME } from '@shared/theme'
 import { CURRENT_HIT_FILL, HIGHLIGHT_FILL } from '../../palette'
 import { Emitter } from '../emitter'
@@ -30,7 +30,6 @@ export const foliateAdapter: FormatAdapter = {
   },
 }
 
-const CONTEXT_CHARS = 200
 const ZOOM_STEP = 1.2
 
 class FoliateDocumentView extends Emitter<DocumentViewEvents> implements DocumentView {
@@ -118,7 +117,7 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
 
   async start(start?: Locator) {
     this.#applyAppearance()
-    await this.#view.init({ lastLocation: start?.anchor })
+    await this.#view.init({ lastLocation: start && (start.anchor || { fraction: start.fraction }) })
   }
 
   async goTo(target: NavigationTarget) {
@@ -285,8 +284,8 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
       },
       quote: {
         text,
-        before: before.toString().replace(/\s+/g, ' ').slice(-CONTEXT_CHARS),
-        after: after.toString().replace(/\s+/g, ' ').slice(0, CONTEXT_CHARS),
+        before: before.toString().replace(/\s+/g, ' ').slice(-QUOTE_CONTEXT_CHARS),
+        after: after.toString().replace(/\s+/g, ' ').slice(0, QUOTE_CONTEXT_CHARS),
       },
       rect: toWindowRect(doc, range.getBoundingClientRect()),
     }

@@ -67,7 +67,7 @@ export function TopBar() {
         <IconButton
           label={split ? 'Single view (Ctrl+\\)' : 'Split view (Ctrl+\\)'}
           active={split}
-          onClick={() => (split ? closePane(panes[1 - index].id) : toggleSplit())}
+          onClick={() => (split ? closePane(panes[1 - index].id) : void toggleSplit())}
         >
           <Columns2 size={ICON} />
         </IconButton>

@@ -75,6 +75,16 @@ export function bookmarkAt(annotations: Annotation[], position: Position | null)
   )
 }
 
+/** Whether the annotation's locator points into the version of the book that is open. */
+export function isPlaced(annotation: Annotation, doc: DocumentRecord) {
+  return annotation.anchoredTo === doc.fingerprint && !(annotation.kind === 'highlight' && annotation.unplaced)
+}
+
+/** Where to go for an annotation: its exact spot when placed in this version, otherwise about as far into the book. */
+export function annotationTarget(annotation: Annotation, doc: DocumentRecord): NavigationTarget {
+  return isPlaced(annotation, doc) ? { anchor: annotation.locator.anchor } : { fraction: annotation.locator.fraction }
+}
+
 /** The text the reader has selected, if any. */
 export function selectedText(state: Pick<ReaderState, 'popover'>) {
   return state.popover?.kind === 'selection' ? state.popover.selection.quote.text : undefined
@@ -121,7 +131,7 @@ export class ReaderSession {
           // Being back on the screen the jump started from makes the way back pointless.
           back: state.back?.label === position.label ? null : state.back,
         }))
-        lumen.library.saveLocation(doc.id, position.locator)
+        lumen.library.saveLocation(doc.id, doc.fingerprint, position.locator)
       }),
       view.on('selection', (selection) => this.#set({ popover: selection ? { kind: 'selection', selection } : null })),
       view.on('highlight-click', ({ id, rect }) => this.#set({ popover: { kind: 'highlight', id, rect, editNote: false } })),
@@ -200,8 +210,9 @@ export class ReaderSession {
   }
 
   revealAnnotation(id: string) {
-    const annotation = this.state.annotations.find((a) => a.id === id)
-    if (annotation) void this.navigate({ anchor: annotation.locator.anchor })
+    const { annotations, doc } = this.state
+    const annotation = annotations.find((a) => a.id === id)
+    if (annotation && doc) void this.navigate(annotationTarget(annotation, doc))
   }
 
   toggleToc(open = !this.state.toc) {
@@ -249,6 +260,7 @@ export class ReaderSession {
       kind: 'highlight',
       docId: doc.id,
       locator: selection.locator,
+      anchoredTo: doc.fingerprint,
       quote: selection.quote,
       color,
       note: '',
@@ -258,7 +270,7 @@ export class ReaderSession {
     this.#upsertLocal(highlight)
     view.clearSelection()
     this.#set({ popover: editNote ? { kind: 'highlight', id: highlight.id, rect: selection.rect, editNote: true } : null })
-    await this.#persist(lumen.annotations.save(highlight))
+    await this.#persist(lumen.annotations.add(highlight))
   }
 
   async updateHighlight(id: string, patch: Partial<Pick<Highlight, 'color' | 'note'>>) {
@@ -266,7 +278,7 @@ export class ReaderSession {
     if (!current) return
     const next = { ...current, ...patch, updatedAt: new Date().toISOString() }
     this.#upsertLocal(next)
-    await this.#persist(lumen.annotations.save(next))
+    await this.#persist(lumen.annotations.update(current.docId, id, patch))
   }
 
   draftNote(id: string, text: string) {
@@ -301,9 +313,9 @@ export class ReaderSession {
     const locator = view.currentLocator()
     if (!locator) return
     const now = new Date().toISOString()
-    const bookmark: Bookmark = { id: crypto.randomUUID(), kind: 'bookmark', docId: doc.id, locator, createdAt: now, updatedAt: now }
+    const bookmark: Bookmark = { id: crypto.randomUUID(), kind: 'bookmark', docId: doc.id, locator, anchoredTo: doc.fingerprint, createdAt: now, updatedAt: now }
     this.#upsertLocal(bookmark)
-    await this.#persist(lumen.annotations.save(bookmark))
+    await this.#persist(lumen.annotations.add(bookmark))
   }
 
   // ------------------------------------------------------------------- search

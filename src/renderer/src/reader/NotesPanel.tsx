@@ -48,7 +48,7 @@ function HighlightCard({ highlight }: { highlight: Highlight }) {
   const session = useSession()
   const [editing, setEditing] = useState(false)
   return (
-    <div className="note-card" onClick={() => void session.navigate({ anchor: highlight.locator.anchor })}>
+    <div className="note-card" onClick={() => session.revealAnnotation(highlight.id)}>
       <div className="note-quote" style={{ borderColor: HIGHLIGHT_FILL[highlight.color] }}>
         {highlight.quote.text}
       </div>
@@ -75,7 +75,7 @@ function HighlightCard({ highlight }: { highlight: Highlight }) {
 function BookmarkCard({ annotation }: { annotation: Annotation }) {
   const session = useSession()
   return (
-    <div className="note-card bookmark" onClick={() => void session.navigate({ anchor: annotation.locator.anchor })}>
+    <div className="note-card bookmark" onClick={() => session.revealAnnotation(annotation.id)}>
       <div className="note-meta">
         <Bookmark size={14} fill="currentColor" className="bookmark-icon" />
         <span className="note-where">{where(annotation) || `${Math.round(annotation.locator.fraction * 100)}%`}</span>

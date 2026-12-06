@@ -15,14 +15,19 @@ export type HighlightColor = (typeof HIGHLIGHT_COLORS)[number]
 
 export interface Quote {
   text: string
+  /** Up to `QUOTE_CONTEXT_CHARS` characters of the text before and after the quote. */
   before: string
   after: string
 }
+
+export const QUOTE_CONTEXT_CHARS = 200
 
 interface AnnotationBase {
   id: string
   docId: string
   locator: Locator
+  /** Fingerprint of the file content `locator` was computed on; a different one means the locator is from another version. */
+  anchoredTo: string
   createdAt: string
   updatedAt: string
 }
@@ -33,6 +38,8 @@ export interface Highlight extends AnnotationBase {
   color: HighlightColor
   /** Markdown note; empty for a plain highlight. */
   note: string
+  /** The quote was not found in the current version of the book; `locator` still points into the old one. */
+  unplaced?: true
 }
 
 export interface Bookmark extends AnnotationBase {
@@ -41,8 +48,14 @@ export interface Bookmark extends AnnotationBase {
 
 export type Annotation = Highlight | Bookmark
 
+/** Where an annotation was found in a new version of its book: a new place, or for a highlight, nowhere. */
+export type Relocation = { id: string; locator: Locator; quote?: Quote } | { id: string; unplaced: true }
+
 export interface DocumentRecord {
+  /** Stable book id; it stays when the book's file is replaced by a new version. */
   id: string
+  /** Content fingerprint of the file at `filePath` as last seen. */
+  fingerprint: string
   title: string
   author: string
   /** Lower-case file extension without the dot ("pdf", "epub"). */
@@ -52,7 +65,7 @@ export interface DocumentRecord {
   size: number
   addedAt: string
   openedAt: string
-  /** Last reading position. */
+  /** Last reading position; an empty anchor means only the fraction is known (the file changed since). */
   location?: Locator
   hasCover: boolean
 }

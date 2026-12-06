@@ -153,7 +153,7 @@ function useKeyboard() {
       const key = e.key
       if (ctrl && e.code === 'Backslash') {
         e.preventDefault()
-        toggleSplit()
+        void toggleSplit()
         return
       }
       if (ctrl && (key === '1' || key === '2')) {

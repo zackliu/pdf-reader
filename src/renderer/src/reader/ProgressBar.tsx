@@ -65,7 +65,8 @@ export function ProgressBar() {
           setDragging(false)
           const fraction = fractionAt(e)
           const target = markAt(fraction)
-          void session.navigate(target ? { anchor: target.locator.anchor } : { fraction })
+          if (target) session.revealAnnotation(target.id)
+          else void session.navigate({ fraction })
         }}
         onLostPointerCapture={(e) => {
           // Ends every drag, including one cut short when another window takes the pointer.

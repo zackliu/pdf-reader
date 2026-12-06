@@ -75,7 +75,7 @@ declare module '@foliate/view.js' {
     lastLocation: FoliateLocation | null
     open(book: string | File): Promise<void>
     close(): void
-    init(options: { lastLocation?: string; showTextStart?: boolean }): Promise<void>
+    init(options: { lastLocation?: string | { fraction: number }; showTextStart?: boolean }): Promise<void>
     goTo(target: string | number): Promise<unknown>
     goToFraction(fraction: number): Promise<void>
     next(): Promise<void>

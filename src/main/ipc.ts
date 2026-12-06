@@ -34,19 +34,25 @@ export function registerIpc(library: Library, getWindow: () => BrowserWindow | u
   })
   ipcMain.handle(IPC.libraryImport, (_e, paths: string[]) => importPaths(paths))
   ipcMain.handle(IPC.libraryRemove, (_e, docId: string) => library.remove(docId))
-  ipcMain.handle(IPC.libraryOpen, (_e, docId: string) => library.markOpened(docId))
+  ipcMain.handle(IPC.libraryOpen, (_e, docId: string) => library.open(docId))
   ipcMain.handle(IPC.libraryUpdateInfo, (_e, docId: string, info: { title: string; author: string }) =>
     library.updateInfo(docId, info),
   )
   ipcMain.handle(IPC.librarySaveCover, (_e, docId: string, png: Uint8Array) => library.saveCover(docId, png))
-  ipcMain.on(IPC.librarySaveLocation, (_e, docId: string, location: Locator | undefined) =>
-    library.setLocation(docId, location),
+  ipcMain.on(IPC.librarySaveLocation, (_e, docId: string, print: string, location: Locator | undefined) =>
+    library.setLocation(docId, print, location),
   )
 
   ipcMain.handle(IPC.annotationsList, (_e, docId: string) => library.annotations(docId))
-  ipcMain.handle(IPC.annotationsSave, (_e, annotation: unknown) => library.saveAnnotation(annotation))
+  ipcMain.handle(IPC.annotationsAdd, (_e, annotation: unknown) => library.addAnnotation(annotation))
+  ipcMain.handle(IPC.annotationsUpdate, (_e, docId: string, annotationId: string, patch: unknown) =>
+    library.updateAnnotation(docId, annotationId, patch),
+  )
   ipcMain.handle(IPC.annotationsRemove, (_e, docId: string, annotationId: string) =>
     library.removeAnnotation(docId, annotationId),
+  )
+  ipcMain.handle(IPC.annotationsRelocate, (_e, docId: string, print: string, results: unknown) =>
+    library.relocate(docId, print, results),
   )
 
   ipcMain.handle(IPC.settingsGet, () => library.settings())

@@ -38,6 +38,8 @@ async function serveFile(path: string, request: Request): Promise<Response> {
   const headers: Record<string, string> = {
     'Content-Type': MIME[extname(path).toLowerCase()] ?? 'application/octet-stream',
     'Accept-Ranges': 'bytes',
+    // A book file can be replaced by a new version under the same URL.
+    'Cache-Control': 'no-store',
   }
   const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range') ?? '')
   if (!range) {

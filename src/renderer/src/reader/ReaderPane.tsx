@@ -11,11 +11,11 @@ import { ProgressBar } from './ProgressBar'
 import { SearchPanel } from './SearchPanel'
 import { TocPanel } from './TocPanel'
 import { TopBar } from './TopBar'
-import { bookmarkAt, SessionContext, useReader, useSession } from './session'
+import { bookmarkAt, isPlaced, SessionContext, useReader, useSession } from './session'
 
 const lumen = window.lumen
 
-type Status = { kind: 'loading' } | { kind: 'ready' } | { kind: 'error'; message: string }
+type Status = { kind: 'loading' } | { kind: 'ready' } | { kind: 'missing' } | { kind: 'error'; message: string }
 
 /** One book with everything around it: its bar, panels, page and progress line. */
 export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) {
@@ -24,7 +24,7 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
   const [status, setStatus] = useState<Status>({ kind: 'loading' })
 
   useEffect(() => {
-    const { doc, revealId, start } = book
+    const { doc, revealId, start, missing } = book
     let disposed = false
     let opened: DocumentView | undefined
     let detach: (() => void) | undefined
@@ -36,6 +36,7 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
     }
 
     const run = async () => {
+      if (missing) return setStatus({ kind: 'missing' })
       const annotations = await lumen.annotations.list(doc.id)
       const adapter = await adapterFor(doc.format)
       if (disposed) return
@@ -45,7 +46,8 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
       detach = session.attach(doc, view, annotations)
       view.setAppearance(useApp.getState().settings)
       const reveal = annotations.find((a) => a.id === revealId)
-      await view.start(reveal?.locator ?? start ?? doc.location)
+      const revealAt = reveal && (isPlaced(reveal, doc) ? reveal.locator : { anchor: '', fraction: reveal.locator.fraction })
+      await view.start(revealAt ?? start ?? doc.location)
       if (disposed) return
       setStatus({ kind: 'ready' })
 
@@ -69,7 +71,7 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
     <SessionContext.Provider value={session}>
       <div className={`reader${focused ? ' focused' : ''}`} data-pane={pane.id} onPointerDownCapture={() => focusPane(pane.id)}>
         <TopBar />
-        <ReaderBody hostRef={hostRef} status={status} onClose={() => closePane(pane.id)} />
+        <ReaderBody hostRef={hostRef} status={status} filePath={book.doc.filePath} onClose={() => closePane(pane.id)} />
         <ProgressBar />
         <AnnotationPopover />
       </div>
@@ -77,10 +79,12 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
   )
 }
 
-function ReaderBody({ hostRef, status, onClose }: { hostRef: React.RefObject<HTMLDivElement | null>; status: Status; onClose: () => void }) {
+function ReaderBody(props: { hostRef: React.RefObject<HTMLDivElement | null>; status: Status; filePath: string; onClose: () => void }) {
+  const { hostRef, status, onClose } = props
   const settings = useApp((s) => s.settings)
   const split = useApp((s) => s.panes.length > 1)
   const view = useReader((s) => s.view)
+  const doc = useReader((s) => s.doc)
   const annotations = useReader((s) => s.annotations)
   const toc = useReader((s) => s.toc)
   const panel = useReader((s) => s.panel)
@@ -91,9 +95,9 @@ function ReaderBody({ hostRef, status, onClose }: { hostRef: React.RefObject<HTM
 
   useEffect(() => {
     view?.setHighlights(
-      annotations.flatMap((a) => (a.kind === 'highlight' ? [{ id: a.id, anchor: a.locator.anchor, color: a.color }] : [])),
+      annotations.flatMap((a) => (a.kind === 'highlight' && doc && isPlaced(a, doc) ? [{ id: a.id, anchor: a.locator.anchor, color: a.color }] : [])),
     )
-  }, [view, annotations])
+  }, [view, doc, annotations])
 
   return (
     <div className="reader-body">
@@ -102,6 +106,15 @@ function ReaderBody({ hostRef, status, onClose }: { hostRef: React.RefObject<HTM
         <div className="book-host" ref={hostRef} />
         {status.kind === 'ready' && <StageOverlays />}
         {status.kind === 'loading' && <div className="stage-message loading" />}
+        {status.kind === 'missing' && (
+          <div className="stage-message error">
+            <div className="error-title">The book's file is missing</div>
+            <div className="error-detail">{props.filePath}</div>
+            <button type="button" className="button" onClick={onClose}>
+              {split ? 'Close' : 'Back to library'}
+            </button>
+          </div>
+        )}
         {status.kind === 'error' && (
           <div className="stage-message error">
             <div className="error-title">This book could not be opened</div>

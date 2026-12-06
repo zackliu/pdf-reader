@@ -28,6 +28,7 @@ function highlight(docId: string, overrides: Record<string, unknown> = {}) {
     id: 'h1',
     docId,
     locator: { anchor: 'pdf:{"p":1}', fraction: 0.4, section: 'Chapter 2' },
+    anchoredTo: docId,
     quote: { text: 'multi-head attention', before: 'uses ', after: ' to' },
     color: 'yellow',
     note: 'key idea',
@@ -42,8 +43,8 @@ describe('Library', () => {
     const library = await Library.load(join(dir, 'data'))
     const doc = await library.importFile(await bookFile('Attention.pdf'))
     expect(doc).toMatchObject({ title: 'Attention', format: 'pdf' })
-    await library.saveAnnotation(highlight(doc.id))
-    await library.saveAnnotation(highlight(doc.id, { id: 'h0', locator: { anchor: 'pdf:{"p":0}', fraction: 0.1 } }))
+    await library.addAnnotation(highlight(doc.id))
+    await library.addAnnotation(highlight(doc.id, { id: 'h0', locator: { anchor: 'pdf:{"p":0}', fraction: 0.1 } }))
 
     const reloaded = await Library.load(join(dir, 'data'))
     expect(reloaded.documents().map((d) => d.id)).toEqual([doc.id])
@@ -53,7 +54,7 @@ describe('Library', () => {
   it('recognizes a moved book by content and keeps its annotations after removal and re-import', async () => {
     const library = await Library.load(join(dir, 'data'))
     const doc = await library.importFile(await bookFile('a.epub', 'same bytes'))
-    await library.saveAnnotation(highlight(doc.id))
+    await library.addAnnotation(highlight(doc.id))
     await library.remove(doc.id)
     const again = await library.importFile(await bookFile('renamed.epub', 'same bytes'))
     expect(again.id).toBe(doc.id)
@@ -61,12 +62,57 @@ describe('Library', () => {
     expect(library.annotations(doc.id)).toHaveLength(1)
   })
 
+  it('keeps a book and its notes when its file is edited in place', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    const path = await bookFile('paper.pdf', 'first draft')
+    const doc = await library.importFile(path)
+    await library.addAnnotation(highlight(doc.id))
+    library.setLocation(doc.id, doc.fingerprint, { anchor: 'pdf:{"p":3}', fraction: 0.5, page: '4' })
+
+    await writeFile(path, 'second draft, longer')
+    const { doc: opened, missing } = await library.open(doc.id)
+    expect(missing).toBe(false)
+    expect(opened.id).toBe(doc.id)
+    expect(opened.fingerprint).not.toBe(doc.id)
+    expect(opened.location).toEqual({ anchor: '', fraction: 0.5 })
+    expect(library.annotations(doc.id)[0].anchoredTo).toBe(doc.id)
+
+    library.setLocation(doc.id, doc.id, { anchor: 'pdf:{"p":9}', fraction: 0.9 })
+    expect(library.get(doc.id)?.location?.fraction).toBe(0.5)
+
+    await rm(path)
+    await expect(library.open(doc.id)).resolves.toMatchObject({ missing: true })
+  })
+
+  it('stores relocations only for annotations still waiting in the current version, and keeps edits made meanwhile', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    const path = await bookFile('paper.pdf', 'first draft')
+    const doc = await library.importFile(path)
+    await library.addAnnotation(highlight(doc.id))
+    await writeFile(path, 'second draft')
+    const { doc: opened } = await library.open(doc.id)
+    const print = opened.fingerprint
+    await library.updateAnnotation(doc.id, 'h1', { note: 'edited while finding' })
+
+    await library.relocate(doc.id, 'some-other-version', [{ id: 'h1', unplaced: true }])
+    expect(library.annotations(doc.id)[0]).toMatchObject({ anchoredTo: doc.id })
+
+    const locator = { anchor: 'pdf:{"p":2}', fraction: 0.45 }
+    await library.relocate(doc.id, print, [{ id: 'h1', locator }])
+    expect(library.annotations(doc.id)[0]).toMatchObject({ anchoredTo: print, locator, note: 'edited while finding' })
+
+    await library.relocate(doc.id, print, [{ id: 'h1', unplaced: true }])
+    expect(library.annotations(doc.id)[0]).toMatchObject({ locator })
+    expect(library.annotations(doc.id)[0]).not.toHaveProperty('unplaced')
+    await expect(library.updateAnnotation(doc.id, 'h1', { locator })).rejects.toThrow()
+  })
+
   it('rejects unsupported files and malformed annotations', async () => {
     const library = await Library.load(join(dir, 'data'))
     await expect(library.importFile(await bookFile('notes.txt'))).rejects.toBeInstanceOf(UnsupportedFileError)
     const doc = await library.importFile(await bookFile('b.pdf'))
-    await expect(library.saveAnnotation(highlight(doc.id, { color: 'orange' }))).rejects.toThrow()
-    await expect(library.saveAnnotation(highlight('unknown-doc'))).rejects.toThrow()
+    await expect(library.addAnnotation(highlight(doc.id, { color: 'orange' }))).rejects.toThrow()
+    await expect(library.addAnnotation(highlight('unknown-doc'))).rejects.toThrow()
     expect(library.annotations(doc.id)).toEqual([])
   })
 
@@ -87,7 +133,7 @@ describe('MCP server', () => {
   beforeEach(async () => {
     library = await Library.load(join(dir, 'data'))
     const doc = await library.importFile(await bookFile('Attention.pdf'))
-    await library.saveAnnotation(highlight(doc.id))
+    await library.addAnnotation(highlight(doc.id))
     screen = { contexts: [], text: [] }
     const reader = { context: () => screen.contexts, visibleText: async () => screen.text, reveal: async () => {} }
     server = await startMcpHttpServer(library, reader, 0)

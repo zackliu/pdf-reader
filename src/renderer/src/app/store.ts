@@ -11,6 +11,8 @@ export interface OpenBook {
   revealId?: string
   /** Where to start instead of the saved position: the other pane's place when the same book opens beside it. */
   start?: Locator
+  /** The book's file was not found when it was opened. */
+  missing?: boolean
 }
 
 /** One reading pane. The reader shows one pane, or two side by side. */
@@ -69,27 +71,44 @@ export function filterBooks(docs: DocumentRecord[], filter: string) {
   return docs.filter((doc) => words.every((w) => `${doc.title} ${doc.author} ${doc.fileName}`.toLowerCase().includes(w)))
 }
 
+/** Where the pane is, as a place in `doc`: exact in the same version of the file, otherwise as far into the book. */
+function placeIn(pane: Pane | undefined, doc: DocumentRecord): Locator | undefined {
+  const locator = pane?.session.state.view?.currentLocator()
+  if (!pane || !locator) return undefined
+  return pane.book.doc.fingerprint === doc.fingerprint ? locator : { anchor: '', fraction: locator.fraction }
+}
+
+/** Panes showing an older version of `doc`'s file reopen on the current one, at about the same place. */
+function onCurrentVersion(panes: Pane[], doc: DocumentRecord) {
+  return panes.map((pane) =>
+    pane.book.doc.id === doc.id && pane.book.doc.fingerprint !== doc.fingerprint ? newPane({ doc, start: placeIn(pane, doc) }) : pane,
+  )
+}
+
 /** Opens a book in a pane, the focused one unless `pane` says otherwise; from the library it starts the reader. */
 export async function openBook(docId: string, options: { revealId?: string; pane?: number } = {}) {
-  const doc = await lumen.library.open(docId)
+  const { doc, missing } = await lumen.library.open(docId)
   const { panes, focusedPane } = useApp.getState()
   const target = options.pane ?? focusedPane
   const index = panes.findIndex((p) => p.id === target)
   // The pane was closed or given another book while this one was loading.
   if (index < 0 && panes.length > 0) return
   const beside = panes.find((p) => p.id !== target && p.book.doc.id === docId)
-  const pane = newPane({ doc, revealId: options.revealId, start: beside?.session.state.view?.currentLocator() })
-  useApp.setState({ panes: index < 0 ? [pane] : panes.with(index, pane), focusedPane: pane.id })
+  const pane = newPane({ doc, missing, revealId: options.revealId, start: placeIn(beside, doc) })
+  useApp.setState({ panes: onCurrentVersion(index < 0 ? [pane] : panes.with(index, pane), doc), focusedPane: pane.id })
 }
 
 /** Opens a second pane with the same book at the same place, or closes the pane not in use. */
-export function toggleSplit() {
+export async function toggleSplit() {
   const { panes, focusedPane } = useApp.getState()
   if (panes.length > 1) return closePane(panes.find((pane) => pane.id !== focusedPane)!.id)
   const [only] = panes
   if (!only) return
-  const pane = newPane({ doc: only.book.doc, start: only.session.state.view?.currentLocator() })
-  useApp.setState({ panes: [only, pane], focusedPane: pane.id })
+  const { doc, missing } = await lumen.library.open(only.book.doc.id)
+  // The reader changed while the file was checked.
+  if (useApp.getState().panes[0] !== only || useApp.getState().panes.length !== 1) return
+  const pane = newPane({ doc, missing, start: placeIn(only, doc) })
+  useApp.setState({ panes: onCurrentVersion([only, pane], doc), focusedPane: pane.id })
 }
 
 export function closePane(id: number) {
@@ -102,7 +121,7 @@ export function closePane(id: number) {
 /** A book open on both sides saves whichever side moved last; the side the reader stays with is the place to keep. */
 function keepPlace(pane: Pane | undefined) {
   const locator = pane?.session.state.view?.currentLocator()
-  if (pane && locator) lumen.library.saveLocation(pane.book.doc.id, locator)
+  if (pane && locator) lumen.library.saveLocation(pane.book.doc.id, pane.book.doc.fingerprint, locator)
 }
 
 export function focusPane(id: number) {

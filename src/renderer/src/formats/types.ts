@@ -107,7 +107,7 @@ export interface DocumentView {
 
   on<K extends keyof DocumentViewEvents>(type: K, listener: (value: DocumentViewEvents[K]) => void): () => void
 
-  /** Renders the first view; restores `start` when given. */
+  /** Renders the first view; restores `start` when given, at its fraction when its anchor is empty. */
   start(start?: Locator): Promise<void>
   goTo(target: NavigationTarget): Promise<void>
   next(): Promise<void>

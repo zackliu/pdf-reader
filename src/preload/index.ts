@@ -16,13 +16,15 @@ const api: LumenApi = {
     open: (docId) => ipcRenderer.invoke(IPC.libraryOpen, docId),
     updateInfo: (docId, info) => ipcRenderer.invoke(IPC.libraryUpdateInfo, docId, info),
     saveCover: (docId, png) => ipcRenderer.invoke(IPC.librarySaveCover, docId, png),
-    saveLocation: (docId, location) => ipcRenderer.send(IPC.librarySaveLocation, docId, location),
+    saveLocation: (docId, print, location) => ipcRenderer.send(IPC.librarySaveLocation, docId, print, location),
     onChanged: (listener) => subscribe(IPC.libraryChanged, listener),
   },
   annotations: {
     list: (docId) => ipcRenderer.invoke(IPC.annotationsList, docId),
-    save: (annotation) => ipcRenderer.invoke(IPC.annotationsSave, annotation),
+    add: (annotation) => ipcRenderer.invoke(IPC.annotationsAdd, annotation),
+    update: (docId, annotationId, patch) => ipcRenderer.invoke(IPC.annotationsUpdate, docId, annotationId, patch),
     remove: (docId, annotationId) => ipcRenderer.invoke(IPC.annotationsRemove, docId, annotationId),
+    relocate: (docId, print, results) => ipcRenderer.invoke(IPC.annotationsRelocate, docId, print, results),
     onChanged: (listener) => subscribe(IPC.annotationsChanged, listener),
   },
   settings: {
