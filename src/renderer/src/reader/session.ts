@@ -52,6 +52,8 @@ export interface ReaderState {
   searchFocus: number
   /** Annotation whose card the notes panel brings into view. */
   noteFocus: string | null
+  /** Highlight armed from its card to be placed by hand; see `placingTarget`. */
+  placing: string | null
 }
 
 const emptySearch: SearchState = {
@@ -78,9 +80,25 @@ export function bookmarkAt(annotations: Annotation[], position: Position | null)
   )
 }
 
+/**
+ * Where an annotation stands in the version of the book that is open: placed in it, not yet looked for in it
+ * (pending, its locator is from an earlier version), or looked for and not found (unplaced).
+ */
+export function placement(annotation: Annotation, doc: DocumentRecord): 'placed' | 'pending' | 'unplaced' {
+  if (annotation.anchoredTo !== doc.fingerprint) return 'pending'
+  return annotation.kind === 'highlight' && annotation.unplaced ? 'unplaced' : 'placed'
+}
+
 /** Whether the annotation's locator points into the version of the book that is open. */
 export function isPlaced(annotation: Annotation, doc: DocumentRecord) {
-  return annotation.anchoredTo === doc.fingerprint && !(annotation.kind === 'highlight' && annotation.unplaced)
+  return placement(annotation, doc) === 'placed'
+}
+
+/** The highlight armed for placing, while it is still not found in this version. */
+export function placingTarget(state: Pick<ReaderState, 'placing' | 'annotations' | 'doc'>): Highlight | undefined {
+  const { placing, annotations, doc } = state
+  const target = placing ? annotations.find((a) => a.id === placing) : undefined
+  return target?.kind === 'highlight' && doc && placement(target, doc) === 'unplaced' ? target : undefined
 }
 
 /** Where to go for an annotation: its exact spot when placed in this version, otherwise about as far into the book. */
@@ -108,6 +126,7 @@ export class ReaderSession {
     search: emptySearch,
     searchFocus: 0,
     noteFocus: null,
+    placing: null,
   }))
 
   #searchAbort: AbortController | null = null
@@ -157,7 +176,7 @@ export class ReaderSession {
       offAnnotations()
       this.#searchAbort?.abort()
       this.#searchAbort = null
-      this.#set({ doc: null, view: null, position: null, annotations: [], popover: null, back: null, zoom: null, search: emptySearch })
+      this.#set({ doc: null, view: null, position: null, annotations: [], popover: null, back: null, zoom: null, search: emptySearch, placing: null })
     }
   }
 
@@ -166,7 +185,7 @@ export class ReaderSession {
    * kept when the book closes midway; the rest are looked for next time. Highlights not found are reported once.
    */
   async #reanchor(doc: DocumentRecord, view: DocumentView, annotations: Annotation[], signal: AbortSignal) {
-    const pending = annotations.filter((a) => a.anchoredTo !== doc.fingerprint)
+    const pending = annotations.filter((a) => placement(a, doc) === 'pending')
     if (!pending.length) return
     let results: Relocation[]
     try {
@@ -249,6 +268,24 @@ export class ReaderSession {
     this.#set({ panel: 'notes', noteFocus: id })
   }
 
+  /** Arms placing a highlight not found in this version: the next text selection offers to put it there. */
+  startPlacing(id: string) {
+    this.#set({ placing: id })
+  }
+
+  stopPlacing() {
+    this.#set({ placing: null })
+  }
+
+  /** For a highlight not found in this version, an outside request to show it opens its card, armed for placing. */
+  offerPlacing(id: string) {
+    const { annotations, doc } = this.state
+    const annotation = annotations.find((a) => a.id === id)
+    if (!annotation || !doc || placement(annotation, doc) !== 'unplaced') return
+    this.startPlacing(id)
+    this.showNote(id)
+  }
+
   noteShown() {
     this.#set({ noteFocus: null })
   }
@@ -319,6 +356,19 @@ export class ReaderSession {
     await this.#persist(lumen.annotations.update(current.docId, id, patch))
   }
 
+  /** Puts the highlight armed for placing on the selected text; it keeps its colour and note. */
+  async placeHighlight(selection: TextSelection) {
+    const { doc, view } = this.state
+    const highlight = placingTarget(this.state)
+    if (!doc || !view || !highlight) return
+    const placed: Highlight = { ...highlight, locator: selection.locator, quote: selection.quote, anchoredTo: doc.fingerprint }
+    delete placed.unplaced
+    this.#upsertLocal(placed)
+    view.clearSelection()
+    this.#set((state) => ({ popover: null, placing: null, noteFocus: state.panel === 'notes' ? placed.id : state.noteFocus }))
+    await this.#persist(lumen.annotations.relocate(doc.id, doc.fingerprint, [{ id: placed.id, locator: placed.locator, quote: placed.quote }]))
+  }
+
   draftNote(id: string, text: string) {
     if (this.#pendingNote && this.#pendingNote.id !== id) this.flushNote()
     if (this.#pendingNote) clearTimeout(this.#pendingNote.timer)
@@ -339,6 +389,7 @@ export class ReaderSession {
     this.#set((state) => ({
       annotations: state.annotations.filter((a) => a.id !== id),
       popover: popover?.kind === 'highlight' && popover.id === id ? null : popover,
+      placing: state.placing === id ? null : state.placing,
     }))
     await this.#persist(lumen.annotations.remove(doc.id, id))
   }

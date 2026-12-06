@@ -1,8 +1,8 @@
-import { CornerUpLeft, X } from 'lucide-react'
+import { CornerUpLeft, MapPinOff, X } from 'lucide-react'
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type { Annotation } from '@shared/model'
 import { HIGHLIGHT_FILL } from '../palette'
-import { useReader, useSession, wayBack } from './session'
+import { placement, useReader, useSession, wayBack } from './session'
 
 /** A pointer this close (px) to a note's mark on the line means that note. */
 const MARK_REACH = 5
@@ -16,6 +16,7 @@ function previewAt(fraction: number, side: 'left' | 'right') {
 export function ProgressBar() {
   const session = useSession()
   const view = useReader((s) => s.view)
+  const doc = useReader((s) => s.doc)
   const position = useReader((s) => s.position)
   const annotations = useReader((s) => s.annotations)
   const back = useReader(wayBack)
@@ -82,14 +83,14 @@ export function ProgressBar() {
           {annotations.map((a) => (
             <span
               key={a.id}
-              className={`progress-mark ${a.kind}`}
-              style={{ [side]: `${a.locator.fraction * 100}%`, background: a.kind === 'highlight' ? HIGHLIGHT_FILL[a.color] : undefined }}
+              className={`progress-mark ${a.kind}${doc ? ` ${placement(a, doc)}` : ''}`}
+              style={{ [side]: `${a.locator.fraction * 100}%`, ['--mark' as string]: a.kind === 'highlight' ? HIGHLIGHT_FILL[a.color] : undefined }}
             />
           ))}
           <span className="progress-thumb" style={{ [side]: `${shown * 100}%` }} />
         </div>
         {mark && (
-          <div className="progress-preview mark" style={previewAt(mark.locator.fraction, side)}>
+          <div className={`progress-preview mark${doc ? ` ${placement(mark, doc)}` : ''}`} style={previewAt(mark.locator.fraction, side)}>
             {mark.kind === 'highlight' ? (
               <span className="preview-quote" style={{ borderColor: HIGHLIGHT_FILL[mark.color] }}>
                 {mark.quote.text}
@@ -97,7 +98,11 @@ export function ProgressBar() {
             ) : (
               <span className="preview-section">{mark.locator.section ?? 'Bookmark'}</span>
             )}
-            {mark.locator.page && <span className="preview-page">p. {mark.locator.page}</span>}
+            {doc && placement(mark, doc) === 'unplaced' ? (
+              <MapPinOff size={12} className="preview-page" />
+            ) : (
+              mark.locator.page && <span className="preview-page">p. {mark.locator.page}</span>
+            )}
           </div>
         )}
         {preview && hover !== null && (

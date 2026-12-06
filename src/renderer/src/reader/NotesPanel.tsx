@@ -1,9 +1,10 @@
-import { Bookmark, Check, ClipboardCopy, Highlighter, Pencil, Trash2 } from 'lucide-react'
+import { Bookmark, Check, ClipboardCopy, Highlighter, MapPin, MapPinOff, Pencil, Search, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Annotation, Highlight } from '@shared/model'
+import { firstWords } from '../formats/words'
 import { HIGHLIGHT_FILL } from '../palette'
 import { IconButton } from '../ui/controls'
-import { useReader, useSession } from './session'
+import { placement, placingTarget, useReader, useSession } from './session'
 
 export function NotesPanel() {
   const annotations = useReader((s) => s.annotations)
@@ -44,12 +45,24 @@ function where(annotation: Annotation) {
   return [section, page && `p. ${page}`].filter(Boolean).join(' · ')
 }
 
+/** A highlight in reading order: placed ones go to their spot; one not found in this version is armed for placing. */
 function HighlightCard({ highlight }: { highlight: Highlight }) {
   const session = useSession()
+  const state = useReader((s) => (s.doc ? placement(highlight, s.doc) : 'placed'))
+  const armed = useReader((s) => placingTarget(s)?.id === highlight.id)
   const [editing, setEditing] = useState(false)
   const ref = useFocusedCard(highlight.id)
+  const unplaced = state === 'unplaced'
+  const lost = unplaced ? `Not found in this version · was ${where(highlight) || `${Math.round(highlight.locator.fraction * 100)}%`}` : undefined
+
+  const onClick = () => {
+    if (armed) return session.stopPlacing()
+    session.revealAnnotation(highlight.id)
+    if (unplaced) session.startPlacing(highlight.id)
+  }
+
   return (
-    <div ref={ref} className="note-card" onClick={() => session.revealAnnotation(highlight.id)}>
+    <div ref={ref} className={`note-card ${state}${armed ? ' armed' : ''}`} title={lost} onClick={onClick}>
       <div className="note-quote" style={{ borderColor: HIGHLIGHT_FILL[highlight.color] }}>
         {highlight.quote.text}
       </div>
@@ -59,8 +72,21 @@ function HighlightCard({ highlight }: { highlight: Highlight }) {
         highlight.note && <div className="note-text">{highlight.note}</div>
       )}
       <div className="note-meta">
-        <span className="note-where">{where(highlight)}</span>
+        <span className="note-where">
+          {unplaced ? (
+            <span className="note-lost" title={lost}>
+              {armed ? <MapPin size={12} /> : <MapPinOff size={12} />}
+            </span>
+          ) : (
+            state === 'placed' && where(highlight)
+          )}
+        </span>
         <span className="note-actions" onClick={(e) => e.stopPropagation()}>
+          {unplaced && (
+            <IconButton label="Find text" onClick={() => session.openSearch(firstWords(highlight.quote.text, 6).text)}>
+              <Search size={14} />
+            </IconButton>
+          )}
           <IconButton label="Edit note" onClick={() => setEditing(true)}>
             <Pencil size={14} />
           </IconButton>

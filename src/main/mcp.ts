@@ -58,6 +58,7 @@ function describeAnnotation(annotation: Annotation, doc: DocumentRecord | undefi
     color: annotation.color,
     text: annotation.quote.text,
     note: annotation.note || undefined,
+    ...(annotation.unplaced ? { unplaced: true } : {}),
     ...(includeContext ? { contextBefore: annotation.quote.before, contextAfter: annotation.quote.after } : {}),
   }
 }
@@ -100,7 +101,8 @@ export function createMcpServer(library: Library, reader: ReaderBridge): McpServ
       title: 'Get highlights and notes',
       description:
         'The user\'s highlights (with their notes) and bookmarks. Filter by book, keyword (matches highlighted text, note or chapter), ' +
-        'color, or notes only. Within one book results are in reading order; across books the most recently edited come first.',
+        'color, or notes only. Within one book results are in reading order; across books the most recently edited come first. ' +
+        'A highlight with "unplaced": true was not found in the current version of the book file; its page and progress are where it was in an earlier version.',
       inputSchema: {
         documentId: z.string().optional().describe('Restrict to one book (id from list_documents).'),
         query: z.string().optional().describe('Case-insensitive keyword.'),
@@ -176,7 +178,9 @@ export function createMcpServer(library: Library, reader: ReaderBridge): McpServ
     'show_in_reader',
     {
       title: 'Show an annotation in the reader',
-      description: 'Opens the book in the user\'s reader and scrolls to the given highlight or bookmark.',
+      description:
+        'Opens the book in the user\'s reader and scrolls to the given highlight or bookmark. For an unplaced highlight it opens ' +
+        'near its earlier place with the highlight\'s card ready for the user to place it on the text.',
       inputSchema: { annotationId: z.string().describe('Annotation id from get_annotations.') },
     },
     async ({ annotationId }) => {

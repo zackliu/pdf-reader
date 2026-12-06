@@ -1219,6 +1219,32 @@ textarea {
   height: 26px;
 }
 
+/* Not looked for yet in this version: listed by its old place, quietly. */
+.note-card.pending {
+  opacity: 0.6;
+}
+
+/* Not found in this version: a dashed bar and muted text, like a mark without a place. */
+.note-card.unplaced .note-quote {
+  border-left-style: dashed;
+  color: var(--muted);
+}
+
+.note-card.armed,
+.note-card.armed:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.note-lost {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.note-card.armed .note-lost {
+  color: var(--accent);
+}
+
 .notes-empty {
   flex: 1;
   display: flex;
@@ -1286,6 +1312,19 @@ textarea {
   height: 9px;
   margin-left: -1px;
   border-radius: 1px;
+}
+
+.progress-mark.highlight {
+  background: var(--mark);
+}
+
+.progress-mark.pending {
+  opacity: 0.6;
+}
+
+.progress-mark.highlight.unplaced {
+  background: repeating-linear-gradient(var(--mark) 0 2px, transparent 2px 3.5px);
+  border-radius: 0;
 }
 
 .progress-mark.bookmark {
@@ -1359,6 +1398,15 @@ textarea {
   padding-left: 8px;
   border-left: 3px solid;
   line-height: 1.4;
+}
+
+.progress-preview.pending {
+  opacity: 0.6;
+}
+
+.progress-preview.unplaced .preview-quote {
+  border-left-style: dashed;
+  color: var(--muted);
 }
 
 .progress-text {
@@ -1446,6 +1494,10 @@ textarea {
   height: 20px;
   margin: 0 4px;
   background: var(--line);
+}
+
+.annotation-card .place {
+  color: var(--accent);
 }
 
 /* ---------------------------------------------------------------- library */

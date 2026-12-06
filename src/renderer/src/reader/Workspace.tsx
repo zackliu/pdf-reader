@@ -3,9 +3,10 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import type { ReadingContext } from '@shared/model'
 import { closePane, focusedSession, focusPane, swapPanes, toggleLinked, toggleSplit, updateSettings, useApp, type Pane } from '../app/store'
 import { ErrorBoundary } from '../ui/ErrorBoundary'
+import { isTyping } from '../ui/controls'
 import { ReaderPane } from './ReaderPane'
 import { FONT_SCALE } from './TopBar'
-import { selectedText, wayBack } from './session'
+import { placingTarget, selectedText, wayBack } from './session'
 
 const lumen = window.lumen
 
@@ -141,10 +142,6 @@ function useReadingReport(panes: Pane[], focusedPane: number | null) {
   }, [panes, focusedPane])
 }
 
-function isTyping(target: EventTarget | null) {
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)
-}
-
 /** One set of reading shortcuts for the window; they act on the focused pane. */
 function useKeyboard() {
   useEffect(() => {
@@ -170,6 +167,7 @@ function useKeyboard() {
 
       if (key === 'Escape') {
         if (popover) session.closePopover()
+        else if (placingTarget(state)) session.stopPlacing()
         else if (panel) session.togglePanel(panel)
         else if (toc) session.toggleToc(false)
         else if (wayBack(state)) session.dismissBack()

@@ -1,10 +1,11 @@
-import { Check, Copy, MessageSquarePlus, Search, Trash2 } from 'lucide-react'
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Check, Copy, MapPin, MessageSquarePlus, Search, Trash2 } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { HIGHLIGHT_COLORS, type HighlightColor, type Highlight } from '@shared/model'
+import { firstWords } from '../formats/words'
 import { HIGHLIGHT_FILL } from '../palette'
-import { IconButton, useDismiss } from '../ui/controls'
+import { IconButton, isTyping, useDismiss } from '../ui/controls'
 import { NoteEditor } from './NotesPanel'
-import { useReader, useSession, type Popover } from './session'
+import { placingTarget, useReader, useSession, type Popover } from './session'
 
 const GAP = 10
 const TOP_LIMIT = 52
@@ -24,6 +25,7 @@ export function AnnotationPopover() {
 
 function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight }) {
   const session = useSession()
+  const placing = useReader((s) => (popover.kind === 'selection' ? placingTarget(s) : undefined))
   const ref = useRef<HTMLDivElement>(null)
   // Hidden until placed; opacity (not visibility) so the note field can take focus on mount.
   const [style, setStyle] = useState<CSSProperties>({ opacity: 0 })
@@ -33,6 +35,7 @@ function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight 
   const rect = popover.kind === 'selection' ? popover.selection.rect : popover.rect
 
   useDismiss(ref, () => session.closePopover())
+  usePlaceOnEnter(popover, placing)
 
   useLayoutEffect(() => {
     const card = ref.current
@@ -67,6 +70,14 @@ function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight 
       }}
     >
       <div className="annotation-row">
+        {placing && popover.kind === 'selection' && (
+          <>
+            <IconButton className="place" label={`Place “${placeLabel(placing)}” here (Enter)`} onClick={() => void session.placeHighlight(popover.selection)}>
+              <MapPin size={17} />
+            </IconButton>
+            <span className="divider" />
+          </>
+        )}
         <div className="swatches">
           {HIGHLIGHT_COLORS.map((color) => (
             <button
@@ -115,4 +126,25 @@ function Card({ popover, highlight }: { popover: Popover; highlight?: Highlight 
       {highlight && noteOpen && <NoteEditor highlight={highlight} autoFocus={focusNote} />}
     </div>
   )
+}
+
+function placeLabel(highlight: Highlight) {
+  const start = firstWords(highlight.quote.text, 4)
+  return start.cut ? `${start.text}…` : start.text
+}
+
+/** While a selection can take the highlight armed for placing, Enter places it there. */
+function usePlaceOnEnter(popover: Popover, placing: Highlight | undefined) {
+  const session = useSession()
+  useEffect(() => {
+    if (!placing || popover.kind !== 'selection') return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || isTyping(e.target)) return
+      e.preventDefault()
+      e.stopPropagation()
+      void session.placeHighlight(popover.selection)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [session, popover, placing])
 }

@@ -49,6 +49,7 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
       const revealAt = reveal && (isPlaced(reveal, doc) ? reveal.locator : { anchor: '', fraction: reveal.locator.fraction })
       await view.start(revealAt ?? start ?? doc.location)
       if (disposed) return
+      if (reveal) session.offerPlacing(reveal.id)
       setStatus({ kind: 'ready' })
 
       const { title, author } = view.metadata

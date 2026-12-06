@@ -35,6 +35,11 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   )
 })
 
+/** Whether a key press goes into a text field rather than to shortcuts. */
+export function isTyping(target: EventTarget | null) {
+  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)
+}
+
 /** Calls `onDismiss` on Escape or a pointer press outside `ref` (and outside `ignore`). */
 export function useDismiss(ref: RefObject<HTMLElement | null>, onDismiss: () => void, ignore?: RefObject<HTMLElement | null>) {
   const callback = useRef(onDismiss)

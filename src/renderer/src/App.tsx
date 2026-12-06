@@ -26,7 +26,10 @@ export function App() {
         const pane = showing.find((p) => p.id === focusedPane) ?? showing[0]
         if (pane?.session.state.view) {
           focusPane(pane.id)
-          if (annotationId) pane.session.revealAnnotation(annotationId)
+          if (annotationId) {
+            pane.session.revealAnnotation(annotationId)
+            pane.session.offerPlacing(annotationId)
+          }
         } else {
           // A pane still opening the book (or unable to) opens it afresh with the annotation to show.
           openBook(docId, { revealId: annotationId, pane: pane?.id }).catch((error: unknown) => showToast(String(error)))

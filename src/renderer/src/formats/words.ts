@@ -20,6 +20,19 @@ export function snapSelectionToWords(selection: Selection | null) {
   selection.addRange(snapped)
 }
 
+/** The text up to the end of its `count`-th word, whitespace collapsed; `cut` tells whether text follows. */
+export function firstWords(text: string, count: number) {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  let seen = 0
+  for (const { segment, index, isWordLike } of segmenter.segment(flat)) {
+    if (isWordLike && ++seen === count) {
+      const end = index + segment.length
+      return { text: flat.slice(0, end), cut: end < flat.length }
+    }
+  }
+  return { text: flat, cut: false }
+}
+
 /** The word that `offset` falls strictly inside, in a text node. */
 function wordAround(node: Node, offset: number) {
   if (node.nodeType !== Node.TEXT_NODE) return undefined
