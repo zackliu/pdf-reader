@@ -90,7 +90,7 @@ function BookRow({ doc, current, onPick }: { doc: DocumentRecord; current: boole
   const progress = doc.location?.fraction
   return (
     <button type="button" className={`switcher-row${current ? ' current' : ''}`} onClick={onPick}>
-      <span className="switcher-cover">
+      <span className="mini-cover">
         <BookCover doc={doc} />
       </span>
       <span className="switcher-text">

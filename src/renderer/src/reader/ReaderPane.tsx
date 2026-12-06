@@ -11,6 +11,7 @@ import { ProgressBar } from './ProgressBar'
 import { SearchPanel } from './SearchPanel'
 import { TocPanel } from './TocPanel'
 import { TopBar } from './TopBar'
+import { VersionOffer } from './VersionOffer'
 import { bookmarkAt, isPlaced, SessionContext, useReader, useSession } from './session'
 
 const lumen = window.lumen
@@ -43,6 +44,10 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
       const view = await adapter.open({ url: bookUrl(doc), fileName: doc.fileName }, hostRef.current!)
       if (disposed) return view.destroy()
       opened = view
+      // Before attaching: a book's own title helps tell which earlier book a new file is a version of.
+      const { title, author } = view.metadata
+      if (title !== doc.title || author !== doc.author) await lumen.library.updateInfo(doc.id, { title, author })
+      if (disposed) return
       detach = session.attach(doc, view, annotations)
       view.setAppearance(useApp.getState().settings)
       const reveal = annotations.find((a) => a.id === revealId)
@@ -52,8 +57,6 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
       if (reveal) session.offerPlacing(reveal.id)
       setStatus({ kind: 'ready' })
 
-      const { title, author } = view.metadata
-      if (title !== doc.title || author !== doc.author) void lumen.library.updateInfo(doc.id, { title, author })
       // The library shows a placeholder until a cover exists; a book without a usable one still reads fine.
       if (!doc.hasCover) saveCover(view).catch((error: unknown) => console.warn('Cover not saved:', error))
     }
@@ -72,7 +75,7 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
     <SessionContext.Provider value={session}>
       <div className={`reader${focused ? ' focused' : ''}`} data-pane={pane.id} onPointerDownCapture={() => focusPane(pane.id)}>
         <TopBar />
-        <ReaderBody hostRef={hostRef} status={status} filePath={book.doc.filePath} onClose={() => closePane(pane.id)} />
+        <ReaderBody hostRef={hostRef} status={status} paneId={pane.id} filePath={book.doc.filePath} onClose={() => closePane(pane.id)} />
         <ProgressBar />
         <AnnotationPopover />
       </div>
@@ -80,7 +83,13 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
   )
 }
 
-function ReaderBody(props: { hostRef: React.RefObject<HTMLDivElement | null>; status: Status; filePath: string; onClose: () => void }) {
+function ReaderBody(props: {
+  hostRef: React.RefObject<HTMLDivElement | null>
+  status: Status
+  paneId: number
+  filePath: string
+  onClose: () => void
+}) {
   const { hostRef, status, onClose } = props
   const settings = useApp((s) => s.settings)
   const split = useApp((s) => s.panes.length > 1)
@@ -106,6 +115,7 @@ function ReaderBody(props: { hostRef: React.RefObject<HTMLDivElement | null>; st
       <main className="stage">
         <div className="book-host" ref={hostRef} />
         {status.kind === 'ready' && <StageOverlays />}
+        {status.kind === 'ready' && <VersionOffer paneId={props.paneId} />}
         {status.kind === 'loading' && <div className="stage-message loading" />}
         {status.kind === 'missing' && (
           <div className="stage-message error">

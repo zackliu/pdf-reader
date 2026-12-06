@@ -68,6 +68,8 @@ export interface DocumentRecord {
   /** Last reading position; an empty anchor means only the fraction is known (the file changed since). */
   location?: Locator
   hasCover: boolean
+  /** The user answered that this file is a book of its own, not a new version of a book with a similar name. */
+  keptSeparate?: boolean
 }
 
 export type Theme = 'light' | 'sepia' | 'dark'

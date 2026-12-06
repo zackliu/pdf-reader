@@ -11,6 +11,23 @@ export interface LumenApi {
     /** Marks the document opened now, after checking its file: `missing` when the file is gone. */
     open(docId: string): Promise<{ doc: DocumentRecord; missing: boolean }>
     updateInfo(docId: string, info: { title: string; author: string }): Promise<void>
+    /** Books the file of `docId` may be a new version of, most alike first; empty once the reader has made it their own. */
+    versionCandidates(docId: string): Promise<DocumentRecord[]>
+    /** Remembers that the file of `docId` is a book of its own. */
+    keepSeparate(docId: string): Promise<void>
+    /** Book `bookId` takes the file and annotations of `versionId`, a newer version of it, which leaves the library. */
+    takeFile(bookId: string, versionId: string): Promise<DocumentRecord>
+    /**
+     * Asks for the file of `bookId` in a file picker starting at its last folder; the book uses the chosen file, and
+     * other books whose file is gone are found again in that folder by name. `null` when the reader cancels.
+     */
+    locate(bookId: string): Promise<{ doc: DocumentRecord; relinked: number } | null>
+    /** The book uses this file from now on; a file that is another book merges that book into it. */
+    replaceFile(bookId: string, file: File): Promise<DocumentRecord>
+    /** Ids of books whose file is gone. */
+    missing(): Promise<string[]>
+    /** Shows the book's file in the system file manager. */
+    reveal(docId: string): void
     saveCover(docId: string, png: Uint8Array): Promise<void>
     /** Saves the reading position in the version of the file with fingerprint print. */
     saveLocation(docId: string, print: string, location: DocumentRecord['location']): void
@@ -78,6 +95,13 @@ export const IPC = {
   libraryRemove: 'library:remove',
   libraryOpen: 'library:open',
   libraryUpdateInfo: 'library:update-info',
+  libraryVersionCandidates: 'library:version-candidates',
+  libraryKeepSeparate: 'library:keep-separate',
+  libraryTakeFile: 'library:take-file',
+  libraryLocate: 'library:locate',
+  libraryReplaceFile: 'library:replace-file',
+  libraryMissing: 'library:missing',
+  libraryReveal: 'library:reveal',
   librarySaveCover: 'library:save-cover',
   librarySaveLocation: 'library:save-location',
   libraryChanged: 'library:changed',

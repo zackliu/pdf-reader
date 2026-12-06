@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { constants, watch, type FSWatcher } from 'node:fs'
-import { access, copyFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { BOOK_EXTENSIONS, extensionOf } from '@shared/formats'
@@ -13,6 +13,7 @@ import {
   type Locator,
   type Settings,
 } from '@shared/model'
+import { ALIKE_NAMES, nameLikeness } from './bookNames'
 import { fingerprint } from './fingerprint'
 import { JsonFile } from './jsonFile'
 
@@ -73,6 +74,9 @@ const relocationsSchema = z.array(
 const highlightEditSchema = z.object({ color: z.enum(HIGHLIGHT_COLORS).optional(), note: z.string().optional() }).strict()
 
 const LOCATION_SAVE_DELAY_MS = 1000
+
+/** At most this many books are checked as the earlier version of a new file. */
+const VERSION_CANDIDATES = 3
 
 const byPosition = (a: Annotation, b: Annotation) => a.locator.fraction - b.locator.fraction
 
@@ -332,6 +336,96 @@ export class Library extends EventEmitter<{ documents: []; annotations: [docId: 
     if (doc.title === info.title && doc.author === info.author) return
     Object.assign(doc, info)
     await this.#saveDocuments()
+  }
+
+  // ---------------------------------------------------------------- versions
+
+  /**
+   * Books the file of `docId` may be a new version of, most alike first: same format, a similar file name or title,
+   * and highlights to confirm it with. Asked only while the file is new to the reader: no notes, no reading place
+   * yet, and no earlier answer.
+   */
+  versionCandidates(docId: string): DocumentRecord[] {
+    const doc = this.require(docId)
+    if (doc.keptSeparate || doc.location || this.annotations(docId).length > 0) return []
+    return this.#data.documents
+      .filter((other) => other !== doc && other.format === doc.format)
+      .filter((other) => this.annotations(other.id).some((a) => a.kind === 'highlight'))
+      .map((other) => ({ other, likeness: nameLikeness(doc, other) }))
+      .filter(({ likeness }) => likeness >= ALIKE_NAMES)
+      .sort((a, b) => b.likeness - a.likeness)
+      .slice(0, VERSION_CANDIDATES)
+      .map(({ other }) => other)
+  }
+
+  async keepSeparate(docId: string) {
+    this.require(docId).keptSeparate = true
+    await this.#saveDocuments()
+  }
+
+  /**
+   * Book `bookId` takes the file of `versionId`, a newer version of it: file, title and cover, and the annotations
+   * made on that record. `versionId` leaves the library. The book's own annotations are then found again in the new
+   * file, its reading place keeps its fraction.
+   */
+  async takeFile(bookId: string, versionId: string): Promise<DocumentRecord> {
+    const book = this.require(bookId)
+    const version = this.require(versionId)
+    if (book === version || book.format !== version.format) throw new Error(`${version.fileName} can't replace the file of ${book.fileName}`)
+    const moved = this.annotations(versionId).map((a) => ({ ...a, docId: bookId }))
+    await this.#saveAnnotations(bookId, [...this.annotations(bookId), ...moved].sort(byPosition))
+    await this.#replaceContent(book, version.fingerprint, version.size)
+    const { filePath, fileName, title, author } = version
+    Object.assign(book, { filePath, fileName, title, author, openedAt: new Date().toISOString() })
+    if (version.hasCover) {
+      await rename(this.coverPath(version), this.coverPath(book))
+      book.hasCover = true
+    }
+    this.#data.documents = this.#data.documents.filter((d) => d !== version)
+    const versionFile = this.#annotationFile(versionId)
+    this.#annotations.delete(versionId)
+    this.#annotationFiles.delete(versionId)
+    await this.#saveDocuments()
+    await versionFile.remove()
+    return book
+  }
+
+  // ---------------------------------------------------------------- book files
+
+  /**
+   * Book `bookId` uses the file at `filePath` from now on (the reader located or replaced its file). A file that is
+   * already another book merges that book into this one; changed content becomes the book's current version.
+   */
+  async setFile(bookId: string, filePath: string): Promise<DocumentRecord> {
+    const book = this.require(bookId)
+    const fileName = basename(filePath)
+    if (extensionOf(fileName) !== book.format) throw new Error(`${fileName} can't replace the file of ${book.fileName}`)
+    const other = this.#data.documents.find((doc) => doc !== book && samePath(doc.filePath, filePath))
+    if (other) return this.takeFile(bookId, other.id)
+    const { id: print, size } = await fingerprint(filePath)
+    Object.assign(book, { filePath, fileName })
+    if (print !== book.fingerprint) await this.#replaceContent(book, print, size)
+    await this.#saveDocuments()
+    return book
+  }
+
+  /** Books whose file is gone take the file of the same name in `folder`, as after moving a folder; returns how many. */
+  async relinkFrom(folder: string): Promise<number> {
+    const gone = await this.missing()
+    let relinked = 0
+    for (const docId of gone) {
+      const candidate = join(folder, this.require(docId).fileName)
+      if (this.#data.documents.some((doc) => samePath(doc.filePath, candidate)) || !(await exists(candidate))) continue
+      await this.setFile(docId, candidate)
+      relinked++
+    }
+    return relinked
+  }
+
+  /** Ids of books whose file is not where the library last saw it. */
+  async missing(): Promise<string[]> {
+    const found = await Promise.all(this.#data.documents.map(async (doc) => ((await exists(doc.filePath)) ? undefined : doc.id)))
+    return found.filter((id) => id !== undefined)
   }
 
   /** Paths are derived only from documents in the library, never from a caller's id string. */

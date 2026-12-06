@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { relative } from 'node:path'
+import { access } from 'node:fs/promises'
+import { dirname, relative } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell, webContents } from 'electron'
 import { IPC, type FolderChange } from '@shared/api'
 import { BOOK_EXTENSIONS } from '@shared/formats'
@@ -9,6 +10,14 @@ import type { Library } from './library'
 import type { ReaderBridge } from './mcp'
 
 const VISIBLE_TEXT_TIMEOUT_MS = 3000
+
+/** The folder itself, or its closest parent that still exists (a disconnected drive leaves the dialog's default). */
+async function nearestFolder(folder: string): Promise<string | undefined> {
+  for (let dir = folder; ; dir = dirname(dir)) {
+    if (await access(dir).then(() => true, () => false)) return dir
+    if (dirname(dir) === dir) return undefined
+  }
+}
 
 /** Connects the library to the renderer and implements the reader side of the MCP bridge. */
 export function registerIpc(library: Library, getWindow: () => BrowserWindow | undefined) {
@@ -40,6 +49,25 @@ export function registerIpc(library: Library, getWindow: () => BrowserWindow | u
   ipcMain.handle(IPC.libraryUpdateInfo, (_e, docId: string, info: { title: string; author: string }) =>
     library.updateInfo(docId, info),
   )
+  ipcMain.handle(IPC.libraryVersionCandidates, (_e, docId: string) => library.versionCandidates(docId))
+  ipcMain.handle(IPC.libraryKeepSeparate, (_e, docId: string) => library.keepSeparate(docId))
+  ipcMain.handle(IPC.libraryTakeFile, (_e, bookId: string, versionId: string) => library.takeFile(bookId, versionId))
+  ipcMain.handle(IPC.libraryLocate, async (_e, bookId: string) => {
+    const book = library.require(bookId)
+    const window = getWindow()
+    const options: Electron.OpenDialogOptions = {
+      defaultPath: await nearestFolder(dirname(book.filePath)),
+      properties: ['openFile'],
+      filters: [{ name: book.format.toUpperCase(), extensions: [book.format] }],
+    }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    if (result.canceled) return null
+    const doc = await library.setFile(bookId, result.filePaths[0])
+    return { doc, relinked: await library.relinkFrom(dirname(doc.filePath)) }
+  })
+  ipcMain.handle(IPC.libraryReplaceFile, (_e, bookId: string, path: string) => library.setFile(bookId, path))
+  ipcMain.handle(IPC.libraryMissing, () => library.missing())
+  ipcMain.on(IPC.libraryReveal, (_e, docId: string) => shell.showItemInFolder(library.require(docId).filePath))
   ipcMain.handle(IPC.librarySaveCover, (_e, docId: string, png: Uint8Array) => library.saveCover(docId, png))
   ipcMain.on(IPC.librarySaveLocation, (_e, docId: string, print: string, location: Locator | undefined) =>
     library.setLocation(docId, print, location),

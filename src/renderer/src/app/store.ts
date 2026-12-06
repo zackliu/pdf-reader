@@ -127,7 +127,28 @@ export function closePane(id: number) {
 /** A book open on both sides saves whichever side moved last; the side the reader stays with is the place to keep. */
 function keepPlace(pane: Pane | undefined) {
   const locator = pane?.session.state.view?.currentLocator()
-  if (pane && locator) lumen.library.saveLocation(pane.book.doc.id, pane.book.doc.fingerprint, locator)
+  if (pane && locator && pane.session.state.moved) lumen.library.saveLocation(pane.book.doc.id, pane.book.doc.fingerprint, locator)
+}
+
+/**
+ * The book the pane's file was found to be a new version of takes this file, with the notes made on it so far.
+ * Panes showing either record reopen as that book: this pane where the reader is, or at the book's own reading place
+ * when they have not moved yet.
+ */
+export async function updateToNewVersion(paneId: number) {
+  const pane = useApp.getState().panes.find((p) => p.id === paneId)
+  const earlier = pane?.session.state.earlierVersion
+  if (!pane || !earlier) return
+  const version = pane.book.doc
+  const doc = await lumen.library.takeFile(earlier.doc.id, version.id)
+  const { panes, focusedPane } = useApp.getState()
+  const reopened = panes.map((p) =>
+    p.book.doc.id === version.id || p.book.doc.id === doc.id
+      ? newPane({ doc, start: p.session.state.moved ? placeIn(p, doc) : undefined })
+      : p,
+  )
+  const focused = reopened[panes.findIndex((p) => p.id === focusedPane)]
+  useApp.setState({ panes: reopened, focusedPane: focused?.id ?? reopened[0]?.id ?? null })
 }
 
 export function focusPane(id: number) {

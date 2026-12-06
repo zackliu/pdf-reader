@@ -410,7 +410,8 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
 
   #onViewChanged() {
     const visible = this.#visiblePages()
-    const first = visible[0]
+    // Turning by page shows exactly one spread, read from its first page whatever the layout's vertical offsets.
+    const first = this.#scrolled ? visible[0] : visible.reduce<VisiblePage | undefined>((a, b) => (a && a.id < b.id ? a : b), undefined)
     if (!first) return
     // Pages drawn ahead off-screen could not lay out their search marks; they get them on arrival.
     for (const { id, view } of visible) {

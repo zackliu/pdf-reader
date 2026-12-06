@@ -4,7 +4,7 @@ import { createStore } from 'zustand/vanilla'
 import type { Annotation, Bookmark, DocumentRecord, Highlight, HighlightColor, Locator, Relocation } from '@shared/model'
 import type { DocumentView, NavigationTarget, Position, SearchHit, SearchOptions, TextSelection } from '../formats/types'
 import { showToast, useApp } from '../app/store'
-import { reanchor } from './reanchor'
+import { holdsHighlights, reanchor } from './reanchor'
 
 const lumen = window.lumen
 
@@ -54,6 +54,16 @@ export interface ReaderState {
   noteFocus: string | null
   /** Highlight armed from its card to be placed by hand; see `placingTarget`. */
   placing: string | null
+  /** The reader has left the page the book opened at; the reading place is saved from then on. */
+  moved: boolean
+  /** The book this file was found to be a new version of, offered to take the file; see `ReaderSession.#findEarlierVersion`. */
+  earlierVersion: EarlierVersion | null
+}
+
+export interface EarlierVersion {
+  doc: DocumentRecord
+  /** Highlights (with or without a note) that come along. */
+  highlights: number
 }
 
 const emptySearch: SearchState = {
@@ -127,6 +137,8 @@ export class ReaderSession {
     searchFocus: 0,
     noteFocus: null,
     placing: null,
+    moved: false,
+    earlierVersion: null,
   }))
 
   #searchAbort: AbortController | null = null
@@ -145,16 +157,31 @@ export class ReaderSession {
   // ---------------------------------------------------------------- lifecycle
 
   attach(doc: DocumentRecord, view: DocumentView, annotations: Annotation[]) {
-    this.#set({ doc, view, annotations: inReadingOrder(view, annotations), position: null, popover: null, back: null, zoom: null, search: emptySearch })
+    this.#set({
+      doc,
+      view,
+      annotations: inReadingOrder(view, annotations),
+      position: null,
+      popover: null,
+      back: null,
+      zoom: null,
+      search: emptySearch,
+      moved: false,
+      earlierVersion: null,
+    })
     const offs = [
       view.on('relocate', (position) => {
+        // The page, not the label: a label like "1–2 / 9" also changes while the first spread lays out.
+        const moved = this.state.moved || (this.state.position !== null && pageOf(this.state.position) !== pageOf(position))
         this.#set((state) => ({
           position,
+          moved,
           popover: state.popover?.kind === 'highlight' && state.popover.editNote ? state.popover : null,
           // Being back on the screen the jump started from makes the way back pointless.
           back: state.back?.label === position.label ? null : state.back,
         }))
-        lumen.library.saveLocation(doc.id, doc.fingerprint, position.locator)
+        // A book only opened and closed keeps the place it had, and a new file stays new (see `versionCandidates`).
+        if (moved) lumen.library.saveLocation(doc.id, doc.fingerprint, position.locator)
       }),
       view.on('selection', (selection) => this.#set({ popover: selection ? { kind: 'selection', selection } : null })),
       view.on('highlight-click', ({ id, rect }) => this.#set({ popover: { kind: 'highlight', id, rect, editNote: false } })),
@@ -167,17 +194,59 @@ export class ReaderSession {
       const stored = await lumen.annotations.list(doc.id)
       if (this.state.view === view) this.#set({ annotations: inReadingOrder(view, stored) })
     })
+    // An answer given in the other pane showing this file answers here too.
+    const offLibrary = lumen.library.onChanged((docs) => {
+      if (this.state.earlierVersion && docs.find((d) => d.id === doc.id)?.keptSeparate) this.#set({ earlierVersion: null })
+    })
     const reanchoring = new AbortController()
     void this.#reanchor(doc, view, annotations, reanchoring.signal)
+    this.#findEarlierVersion(doc, view, reanchoring.signal).catch((error: unknown) => console.warn('Version check failed:', error))
     return () => {
+      offLibrary()
       reanchoring.abort()
       this.flushNote()
       for (const off of offs) off()
       offAnnotations()
       this.#searchAbort?.abort()
       this.#searchAbort = null
-      this.#set({ doc: null, view: null, position: null, annotations: [], popover: null, back: null, zoom: null, search: emptySearch, placing: null })
+      this.#set({
+        doc: null,
+        view: null,
+        position: null,
+        annotations: [],
+        popover: null,
+        back: null,
+        zoom: null,
+        search: emptySearch,
+        placing: null,
+        moved: false,
+        earlierVersion: null,
+      })
     }
+  }
+
+  /**
+   * Looks for the book this new file is a newer version of: among books with a similar name (not open in another
+   * pane), the first whose highlights are found in this file with the text around them. Nothing shows while checking.
+   */
+  async #findEarlierVersion(doc: DocumentRecord, view: DocumentView, signal: AbortSignal) {
+    const open = new Set(useApp.getState().panes.map((pane) => pane.book.doc.id))
+    for (const candidate of await lumen.library.versionCandidates(doc.id)) {
+      if (signal.aborted) return
+      if (open.has(candidate.id)) continue
+      const highlights = (await lumen.annotations.list(candidate.id)).filter((a): a is Highlight => a.kind === 'highlight')
+      if (await holdsHighlights(highlights, view.textUnits(), signal)) {
+        if (!signal.aborted) this.#set({ earlierVersion: { doc: candidate, highlights: highlights.length } })
+        return
+      }
+    }
+  }
+
+  /** The reader's answer that this file is a book of its own; it is not asked again. */
+  async keepSeparate() {
+    const { doc } = this.state
+    this.#set({ earlierVersion: null })
+    if (doc) await lumen.library.keepSeparate(doc.id)
   }
 
   /**
@@ -472,6 +541,10 @@ export class ReaderSession {
     this.state.view?.clearSearch()
     this.#set({ search: { ...emptySearch, options: this.state.search.options } })
   }
+}
+
+function pageOf(position: Position) {
+  return position.locator.page ?? position.label
 }
 
 function inReadingOrder(view: DocumentView, annotations: Annotation[]) {

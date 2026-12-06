@@ -126,6 +126,94 @@ describe('Library', () => {
   })
 })
 
+describe('Book versions', () => {
+  it('offers books with a similar name and highlights as earlier versions of a new file, until the reader makes it their own', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    const add = async (name: string, highlighted: boolean) => {
+      const doc = await library.importFile(await bookFile(name, name))
+      if (highlighted) await library.addAnnotation(highlight(doc.id))
+      return doc
+    }
+    const book = await add('Thinking in Bets.pdf', true)
+    const chinese = await add('价格行为学.pdf', true)
+    await add('Thinking in Bets (1).epub', true)
+    await add('Thinking in Bets summary.pdf', false)
+    await add('Superforecasting.pdf', true)
+
+    const copy = await add('Thinking in Bets v2 (1).pdf', false)
+    expect(library.versionCandidates(copy.id)).toEqual([book])
+    const edition = await add('价格行为学 第二版.pdf', false)
+    expect(library.versionCandidates(edition.id)).toEqual([chinese])
+
+    await library.keepSeparate(copy.id)
+    expect(library.versionCandidates(copy.id)).toEqual([])
+    library.setLocation(edition.id, edition.fingerprint, { anchor: 'pdf:{"p":3}', fraction: 0.2 })
+    expect(library.versionCandidates(edition.id)).toEqual([])
+  })
+
+  it('gives a book the file of its new version, with the notes made on it, and drops the new record', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    const book = await library.importFile(await bookFile('paper.pdf', 'first draft'))
+    const firstPrint = book.fingerprint
+    await library.addAnnotation(highlight(book.id, { anchoredTo: firstPrint }))
+    library.setLocation(book.id, firstPrint, { anchor: 'pdf:{"p":3}', fraction: 0.5 })
+    const version = await library.importFile(await bookFile('paper v2.pdf', 'second draft'))
+    await library.updateInfo(version.id, { title: 'Paper, revised', author: 'A. Author' })
+    await library.saveCover(version.id, new Uint8Array([1, 2, 3]))
+    await library.addAnnotation(highlight(version.id, { id: 'h2', anchoredTo: version.fingerprint }))
+
+    await library.takeFile(book.id, version.id)
+    const reloaded = await Library.load(join(dir, 'data'))
+    expect(reloaded.documents()).toEqual([
+      expect.objectContaining({
+        id: book.id,
+        fingerprint: version.fingerprint,
+        fileName: 'paper v2.pdf',
+        title: 'Paper, revised',
+        location: { anchor: '', fraction: 0.5 },
+        hasCover: true,
+      }),
+    ])
+    await expect(readFile(reloaded.coverPath(reloaded.get(book.id)!))).resolves.toEqual(Buffer.from([1, 2, 3]))
+    expect(reloaded.annotations(book.id).map((a) => [a.id, a.docId, a.anchoredTo])).toEqual([
+      ['h1', book.id, firstPrint],
+      ['h2', book.id, version.fingerprint],
+    ])
+    await expect(readFile(join(dir, 'data', 'annotations', `${version.id}.json`))).rejects.toThrow()
+  })
+
+  it('finds books whose files moved: the one located, then others by name in that folder', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    await mkdir(join(dir, 'old'))
+    const paper = await library.importFile(await bookFile('old/paper.pdf', 'first draft'))
+    const firstPrint = paper.fingerprint
+    await library.addAnnotation(highlight(paper.id, { anchoredTo: firstPrint }))
+    const novel = await library.importFile(await bookFile('old/novel.epub', 'novel'))
+    const other = await library.importFile(await bookFile('other.pdf', 'other'))
+    await rm(join(dir, 'old'), { recursive: true })
+    await mkdir(join(dir, 'new'))
+    await bookFile('new/paper.pdf', 'second draft')
+    await bookFile('new/novel.epub', 'novel')
+    expect((await library.missing()).sort()).toEqual([paper.id, novel.id].sort())
+
+    await expect(library.setFile(paper.id, join(dir, 'new', 'novel.epub'))).rejects.toThrow()
+    await library.setFile(paper.id, join(dir, 'new', 'paper.pdf'))
+    expect(await library.relinkFrom(join(dir, 'new'))).toBe(1)
+    expect(await library.missing()).toEqual([])
+    const reloaded = await Library.load(join(dir, 'data'))
+    expect(reloaded.get(paper.id)).toMatchObject({ filePath: join(dir, 'new', 'paper.pdf') })
+    expect(reloaded.get(paper.id)?.fingerprint).not.toBe(firstPrint)
+    expect(reloaded.get(novel.id)).toMatchObject({ filePath: join(dir, 'new', 'novel.epub'), fingerprint: novel.fingerprint })
+    expect(reloaded.annotations(paper.id).map((a) => a.anchoredTo)).toEqual([firstPrint])
+
+    await library.setFile(paper.id, other.filePath)
+    expect(library.documents().map((d) => [d.id, d.fileName])).toEqual([
+      [paper.id, 'other.pdf'],
+      [novel.id, 'novel.epub'],
+    ])
+  })
+})
+
 describe('Library folder', () => {
   const userData = () => join(dir, 'userData')
 
