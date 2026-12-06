@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, dialog, ipcMain, shell, webContents } from 'electron'
-import { IPC } from '@shared/api'
+import { relative } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, shell, webContents } from 'electron'
+import { IPC, type FolderChange } from '@shared/api'
 import { BOOK_EXTENSIONS } from '@shared/formats'
 import type { Locator, ReadingContext, Settings } from '@shared/model'
+import { defaultLibraryFolder, moveLibrary } from './dataFolder'
 import type { Library } from './library'
 import type { ReaderBridge } from './mcp'
 
@@ -57,6 +59,33 @@ export function registerIpc(library: Library, getWindow: () => BrowserWindow | u
 
   ipcMain.handle(IPC.settingsGet, () => library.settings())
   ipcMain.handle(IPC.settingsSet, (_e, patch: Partial<Settings>) => library.updateSettings(patch))
+
+  ipcMain.handle(IPC.folderGet, () => library.dir)
+  ipcMain.on(IPC.folderShow, () => void shell.openPath(library.dir))
+  ipcMain.handle(IPC.folderChange, async (): Promise<FolderChange> => {
+    const window = getWindow()
+    const options: Electron.OpenDialogOptions = {
+      title: 'Choose library folder',
+      defaultPath: process.env.OneDrive ?? app.getPath('documents'),
+      properties: ['openDirectory', 'createDirectory'],
+    }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    if (result.canceled) return { kind: 'canceled' }
+    const userData = app.getPath('userData')
+    const old = library.dir
+    let change: FolderChange
+    try {
+      change = await moveLibrary(library, result.filePaths[0], userData)
+    } catch (error) {
+      return { kind: 'failed', message: (error as Error).message }
+    }
+    // The default folder is the app's own; a folder the user chose is theirs to clear away.
+    const moved = change.kind === 'moved' || change.kind === 'merged'
+    if (moved && relative(old, defaultLibraryFolder(userData)) === '') {
+      await shell.trashItem(old).catch((error) => console.error('Moving the old library folder to the Recycle Bin failed', error))
+    }
+    return change
+  })
 
   ipcMain.on(IPC.shellOpenExternal, (_e, url: string) => {
     if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)

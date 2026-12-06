@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import { access, rm, writeFile, mkdir } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { constants, watch, type FSWatcher } from 'node:fs'
+import { access, copyFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { BOOK_EXTENSIONS, extensionOf } from '@shared/formats'
 import {
@@ -86,35 +87,135 @@ const exists = (path: string) =>
 
 export class UnsupportedFileError extends Error {}
 
+const WATCH_DELAY_MS = 300
+
+/** Library data as stored, completed with what older versions did not store. */
+function libraryData(stored: LibraryData | undefined): LibraryData {
+  return {
+    version: 1,
+    // Books added before versions were tracked: their id is the fingerprint of their file.
+    documents: (stored?.documents ?? []).map((doc) => ({ ...doc, fingerprint: doc.fingerprint ?? doc.id })),
+    settings: { ...DEFAULT_SETTINGS, ...stored?.settings },
+    removed: stored?.removed ?? {},
+  }
+}
+
+const annotationFile = (dir: string, docId: string) =>
+  new JsonFile<AnnotationData>(join(dir, 'annotations', `${docId}.json`))
+
+/** Annotations stored before versions were tracked belong to `print`, the version their book had then. */
+const annotationList = (stored: AnnotationData | undefined, print: string): Annotation[] =>
+  (stored?.annotations ?? []).map((a) => ({ ...a, anchoredTo: a.anchoredTo ?? print })).sort(byPosition)
+
+const readAnnotations = async (file: JsonFile<AnnotationData>, print: string) => annotationList(await file.read(), print)
+
+/** The version a book's annotations were last stored against: the book's, or the removed book's; old ids are fingerprints. */
+const printOf = (data: LibraryData, docId: string) =>
+  data.documents.find((doc) => doc.id === docId)?.fingerprint ??
+  Object.keys(data.removed).find((print) => data.removed[print] === docId) ??
+  docId
+
+/** Of items sharing an id, the one with the latest time; on a tie, the earlier in the list. */
+function latestById<T extends { id: string }>(items: T[], time: (item: T) => string) {
+  const kept = new Map<string, T>()
+  for (const item of items) {
+    const other = kept.get(item.id)
+    if (!other || time(item) > time(other)) kept.set(item.id, item)
+  }
+  return [...kept.values()]
+}
+
+async function filesIn(dir: string) {
+  try {
+    return await readdir(dir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+}
+
+/**
+ * Merges the library in folder `from` into the library in folder `to`, which may be empty; nothing is deleted. A book
+ * keeps the record opened last, with a book file path that exists on this computer when either record has one.
+ * Annotations, also those of removed books, are merged by id and keep their latest edit. Settings come from `from`.
+ */
+export async function mergeLibraryInto(from: string, to: string) {
+  const source = libraryData(await new JsonFile<LibraryData>(join(from, 'library.json')).read())
+  const targetFile = new JsonFile<LibraryData>(join(to, 'library.json'))
+  const target = libraryData(await targetFile.read())
+
+  for (const name of await filesIn(join(from, 'annotations'))) {
+    if (extname(name) !== '.json') continue
+    const docId = basename(name, '.json')
+    const ours = annotationList(await annotationFile(from, docId).read(), printOf(source, docId))
+    const file = annotationFile(to, docId)
+    const theirs = annotationList(await file.read(), printOf(target, docId))
+    const annotations = latestById([...theirs, ...ours], (a) => a.updatedAt).sort(byPosition)
+    await file.write({ version: 1, annotations })
+  }
+
+  await mkdir(join(to, 'covers'), { recursive: true })
+  for (const name of await filesIn(join(from, 'covers'))) {
+    await copyFile(join(from, 'covers', name), join(to, 'covers', name), constants.COPYFILE_EXCL).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    })
+  }
+
+  const records = [...target.documents, ...source.documents]
+  const documents: DocumentRecord[] = []
+  for (const doc of latestById(records, (d) => d.openedAt)) {
+    const other = records.find((d) => d.id === doc.id && d !== doc)
+    const file = !(await exists(doc.filePath)) && other && (await exists(other.filePath)) ? other : doc
+    const hasCover = await exists(join(to, 'covers', `${doc.id}.png`))
+    documents.push({ ...doc, filePath: file.filePath, fileName: file.fileName, hasCover })
+  }
+  const removed = { ...target.removed, ...source.removed }
+  for (const [print, docId] of Object.entries(removed)) {
+    if (documents.some((doc) => doc.id === docId)) delete removed[print]
+  }
+  await targetFile.write({ version: 1, documents, settings: source.settings, removed })
+}
+
 /**
  * The user's books, reading positions, annotations and settings. The only writer of the
  * library directory; the IPC layer and the MCP server both work through it.
  */
 export class Library extends EventEmitter<{ documents: []; annotations: [docId: string]; settings: [Settings] }> {
-  #file: JsonFile<LibraryData>
-  #data: LibraryData
+  #dir = ''
+  #file!: JsonFile<LibraryData>
+  #data!: LibraryData
+  #annotationFiles = new Map<string, JsonFile<AnnotationData>>()
   #annotations = new Map<string, Annotation[]>()
   #locationTimer: NodeJS.Timeout | undefined
+  #watcher: FSWatcher | undefined
 
-  private constructor(readonly dir: string, file: JsonFile<LibraryData>, data: LibraryData) {
+  private constructor() {
     super()
-    this.#file = file
-    this.#data = data
   }
 
   static async load(dir: string): Promise<Library> {
-    const file = new JsonFile<LibraryData>(join(dir, 'library.json'))
-    const stored = await file.read()
-    const data: LibraryData = {
-      version: 1,
-      // Books added before versions were tracked: their id is the fingerprint of their file.
-      documents: (stored?.documents ?? []).map((doc) => ({ ...doc, fingerprint: doc.fingerprint ?? doc.id })),
-      settings: { ...DEFAULT_SETTINGS, ...stored?.settings },
-      removed: stored?.removed ?? {},
-    }
-    const library = new Library(dir, file, data)
-    await Promise.all(data.documents.map((doc) => library.#loadAnnotations(doc)))
+    const library = new Library()
+    await library.#open(dir)
     return library
+  }
+
+  /** The folder holding the library; books stay where they are. */
+  get dir() {
+    return this.#dir
+  }
+
+  /** Reads the library in `dir` and makes it this library. */
+  async #open(dir: string) {
+    const file = new JsonFile<LibraryData>(join(dir, 'library.json'))
+    const data = libraryData(await file.read())
+    const files = new Map(data.documents.map((doc) => [doc.id, annotationFile(dir, doc.id)]))
+    const annotations = new Map<string, Annotation[]>()
+    for (const doc of data.documents) annotations.set(doc.id, await readAnnotations(files.get(doc.id)!, doc.fingerprint))
+    this.#dir = dir
+    this.#file = file
+    this.#data = data
+    this.#annotationFiles = files
+    this.#annotations = annotations
   }
 
   // ---------------------------------------------------------------- documents
@@ -170,7 +271,7 @@ export class Library extends EventEmitter<{ documents: []; annotations: [docId: 
       hasCover: false,
     }
     this.#data.documents.push(doc)
-    await this.#loadAnnotations(doc)
+    this.#annotations.set(doc.id, await readAnnotations(this.#annotationFile(doc.id), print))
     await this.#saveDocuments()
     return doc
   }
@@ -344,23 +445,83 @@ export class Library extends EventEmitter<{ documents: []; annotations: [docId: 
     if (changed) await this.#saveAnnotations(docId, list.sort(byPosition))
   }
 
-  // ---------------------------------------------------------------- persistence
+  // ---------------------------------------------------------------- folder
 
-  #annotationFiles = new Map<string, JsonFile<AnnotationData>>()
+  /**
+   * Makes `target` the library folder: the library is merged into the one already there, if any, and becomes the
+   * merged library. The old folder stays as it was.
+   */
+  async moveTo(target: string) {
+    await this.flush()
+    await mergeLibraryInto(this.#dir, target)
+    const watching = this.#watcher !== undefined
+    this.unwatch()
+    await this.#open(target)
+    if (watching) await this.watch()
+    this.emit('documents')
+    this.emit('settings', this.settings())
+    for (const docId of this.#annotations.keys()) this.emit('annotations', docId)
+  }
+
+  /** Follows changes other programs make in the folder, such as OneDrive bringing edits made on another computer. */
+  async watch() {
+    await mkdir(this.#dir, { recursive: true })
+    const changed = new Set<string>()
+    let timer: NodeJS.Timeout | undefined
+    const watcher = watch(this.#dir, { recursive: true }, (_event, name) => {
+      if (!name || extname(name) !== '.json') return
+      changed.add(name)
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        if (this.#watcher !== watcher) return
+        const names = [...changed]
+        changed.clear()
+        this.#reload(names).catch((error) => console.error('Reading a changed library file failed', error))
+      }, WATCH_DELAY_MS)
+    })
+    watcher.on('error', (error) => console.error('Watching the library folder failed', error))
+    this.#watcher = watcher
+  }
+
+  unwatch() {
+    this.#watcher?.close()
+    this.#watcher = undefined
+  }
+
+  /** Takes in library files that were written by someone else; the library's own writes are already known. */
+  async #reload(names: string[]) {
+    for (const name of names) {
+      if (name === 'library.json') {
+        const stored = await this.#file.readIfChanged()
+        if (!stored) continue
+        this.#data = libraryData(stored)
+        const annotations = new Map<string, Annotation[]>()
+        for (const doc of this.#data.documents) {
+          const known = this.#annotations.get(doc.id)
+          annotations.set(doc.id, known ?? (await readAnnotations(this.#annotationFile(doc.id), doc.fingerprint)))
+        }
+        this.#annotations = annotations
+        this.emit('documents')
+        this.emit('settings', this.settings())
+      } else if (dirname(name) === 'annotations') {
+        const doc = this.get(basename(name, '.json'))
+        const stored = doc && (await this.#annotationFile(doc.id).readIfChanged())
+        if (!doc || !stored) continue
+        this.#annotations.set(doc.id, annotationList(stored, doc.fingerprint))
+        this.emit('annotations', doc.id)
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- persistence
 
   #annotationFile(docId: string) {
     let file = this.#annotationFiles.get(docId)
     if (!file) {
-      file = new JsonFile<AnnotationData>(join(this.dir, 'annotations', `${docId}.json`))
+      file = annotationFile(this.#dir, docId)
       this.#annotationFiles.set(docId, file)
     }
     return file
-  }
-
-  async #loadAnnotations(doc: DocumentRecord) {
-    const stored = await this.#annotationFile(doc.id).read()
-    const list = (stored?.annotations ?? []).map((a) => ({ ...a, anchoredTo: a.anchoredTo ?? doc.fingerprint }))
-    this.#annotations.set(doc.id, list.sort(byPosition))
   }
 
   async #saveAnnotations(docId: string, list: Annotation[]) {

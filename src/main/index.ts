@@ -1,8 +1,9 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import { IPC } from '@shared/api'
 import type { McpStatus } from '@shared/model'
 import { THEME_CHROME, TITLE_BAR_HEIGHT } from '@shared/theme'
+import { chosenLibraryFolder, defaultLibraryFolder, isFolder, libraryFolderIn, saveLibraryFolder } from './dataFolder'
 import { registerIpc } from './ipc'
 import { JsonFile } from './jsonFile'
 import { Library } from './library'
@@ -33,7 +34,10 @@ async function main() {
   await app.whenReady()
   // The reader owns every shortcut (Ctrl+F, Ctrl+=, …); the default menu would claim some of them.
   Menu.setApplicationMenu(null)
-  const library = await Library.load(join(app.getPath('userData'), 'library'))
+  const folder = await libraryFolder(app.getPath('userData'))
+  if (!folder) return app.quit()
+  const library = await Library.load(folder)
+  await library.watch()
   handleBookProtocol(library)
   if (!devServerUrl) handleAppProtocol(join(import.meta.dirname, '../renderer'))
 
@@ -124,4 +128,28 @@ async function main() {
   })
 
   createWindow()
+}
+
+/** The library folder; a chosen folder that is missing, such as on a drive not connected yet, is reported. Undefined: quit. */
+async function libraryFolder(userData: string): Promise<string | undefined> {
+  for (;;) {
+    const chosen = await chosenLibraryFolder(userData)
+    if (!chosen) return defaultLibraryFolder(userData)
+    if (await isFolder(chosen)) return chosen
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      title: 'Lumen',
+      message: "Lumen can't find its library folder",
+      detail: `${chosen}\n\nIf it's on OneDrive or a drive that isn't connected, make it available and try again.`,
+      buttons: ['Try again', 'Choose folder…', 'Quit'],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+    })
+    if (response === 2) return undefined
+    if (response === 1) {
+      const result = await dialog.showOpenDialog({ title: 'Choose library folder', properties: ['openDirectory', 'createDirectory'] })
+      if (!result.canceled) await saveLibraryFolder(userData, await libraryFolderIn(result.filePaths[0]))
+    }
+  }
 }

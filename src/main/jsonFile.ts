@@ -9,12 +9,32 @@ const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES'])
  */
 export class JsonFile<T> {
   #queue: Promise<void> = Promise.resolve()
+  /** The text last read or written here; other text on disk was written by someone else. */
+  #known: string | undefined
 
   constructor(readonly path: string) {}
 
   async read(): Promise<T | undefined> {
+    const text = await this.#readText()
+    this.#known = text
+    return text === undefined ? undefined : (JSON.parse(text) as T)
+  }
+
+  /** The value written by someone else since this file was last read or written; undefined when there is none. */
+  readIfChanged(): Promise<T | undefined> {
+    let value: T | undefined
+    const check = async () => {
+      const text = await this.#readText()
+      if (text === undefined || text === this.#known) return
+      value = JSON.parse(text) as T
+      this.#known = text
+    }
+    return this.#enqueue(check).then(() => value)
+  }
+
+  async #readText() {
     try {
-      return JSON.parse(await readFile(this.path, 'utf8')) as T
+      return await readFile(this.path, 'utf8')
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
       throw error
@@ -51,6 +71,7 @@ export class JsonFile<T> {
     for (let attempt = 0; ; attempt++) {
       try {
         await rename(temp, this.path)
+        this.#known = text
         return
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code ?? ''

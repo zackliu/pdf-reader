@@ -31,6 +31,11 @@ const api: LumenApi = {
     get: () => ipcRenderer.invoke(IPC.settingsGet),
     set: (patch) => ipcRenderer.invoke(IPC.settingsSet, patch),
   },
+  folder: {
+    get: () => ipcRenderer.invoke(IPC.folderGet),
+    change: () => ipcRenderer.invoke(IPC.folderChange),
+    show: () => ipcRenderer.send(IPC.folderShow),
+  },
   reading: {
     report: (context) => ipcRenderer.send(IPC.readingReport, context),
     provideVisibleText: (provider) =>

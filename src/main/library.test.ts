@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { chosenLibraryFolder, libraryFolderIn, moveLibrary } from './dataFolder'
 import { Library, UnsupportedFileError } from './library'
 import { startMcpHttpServer, type McpHttpServer } from './mcp'
 import type { ReadingContext } from '@shared/model'
@@ -125,6 +126,91 @@ describe('Library', () => {
   })
 })
 
+describe('Library folder', () => {
+  const userData = () => join(dir, 'userData')
+
+  it('moves the library into a chosen folder and keeps working there', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    const doc = await library.importFile(await bookFile('Attention.pdf'))
+    await library.addAnnotation(highlight(doc.id))
+    await library.saveCover(doc.id, new Uint8Array([1, 2, 3]))
+    await mkdir(join(dir, 'OneDrive'))
+    await writeFile(join(dir, 'OneDrive', 'resume.docx'), 'other files')
+    const changed: string[] = []
+    library.on('annotations', (docId) => changed.push(docId))
+
+    const change = await moveLibrary(library, join(dir, 'OneDrive'), userData())
+    const target = join(dir, 'OneDrive', 'Lumen')
+    expect(change).toEqual({ kind: 'moved', path: target })
+    expect(library.dir).toBe(target)
+    expect(changed).toEqual([doc.id])
+    await library.addAnnotation(highlight(doc.id, { id: 'h2' }))
+
+    expect(await chosenLibraryFolder(userData())).toBe(target)
+    const reopened = await Library.load(target)
+    expect(reopened.documents()).toMatchObject([{ id: doc.id, hasCover: true }])
+    expect(reopened.annotations(doc.id).map((a) => a.id)).toEqual(['h1', 'h2'])
+    expect((await Library.load(join(dir, 'data'))).annotations(doc.id).map((a) => a.id)).toEqual(['h1'])
+  })
+
+  it('merges with a library already in the chosen folder, keeping the latest of each note and every book file found here', async () => {
+    const here = await Library.load(join(dir, 'here'))
+    const book = await bookFile('Attention.pdf', 'shared book')
+    const doc = await here.importFile(book)
+    await here.addAnnotation(highlight(doc.id, { note: 'older edit' }))
+    await here.addAnnotation(highlight(doc.id, { id: 'mine' }))
+    const removed = await here.importFile(await bookFile('Old.epub', 'removed book'))
+    await here.addAnnotation(highlight(removed.id, { id: 'kept' }))
+    await here.remove(removed.id)
+
+    const there = await Library.load(join(dir, 'there'))
+    const elsewhere = await bookFile('copy-on-other-computer.pdf', 'shared book')
+    await there.importFile(elsewhere)
+    await rm(elsewhere)
+    await there.addAnnotation(highlight(doc.id, { note: 'newer edit' }))
+    await there.addAnnotation(highlight(doc.id, { id: 'theirs' }))
+
+    expect(await moveLibrary(here, join(dir, 'there'), userData())).toMatchObject({ kind: 'merged' })
+    expect(here.documents()).toMatchObject([{ id: doc.id, filePath: book }])
+    expect(here.annotations(doc.id).map((a) => [a.id, a.kind === 'highlight' && a.note])).toEqual(
+      expect.arrayContaining([['h1', 'newer edit'], ['mine', 'key idea'], ['theirs', 'key idea']]),
+    )
+    const back = await here.importFile(await bookFile('Old again.epub', 'removed book'))
+    expect(back.id).toBe(removed.id)
+    expect(here.annotations(back.id).map((a) => a.id)).toEqual(['kept'])
+  })
+
+  it('takes a chosen folder as is when it is empty or holds a library, and refuses one inside the library folder', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    await library.flush()
+    await mkdir(join(dir, 'empty'))
+    expect(await libraryFolderIn(join(dir, 'empty'))).toBe(join(dir, 'empty'))
+    expect(await libraryFolderIn(join(dir, 'data'))).toBe(join(dir, 'data'))
+    expect(await libraryFolderIn(dir)).toBe(join(dir, 'Lumen'))
+
+    await mkdir(join(dir, 'data', 'inside'))
+    expect(await moveLibrary(library, join(dir, 'data', 'inside'), userData())).toEqual({ kind: 'overlapping' })
+    expect(await moveLibrary(library, join(dir, 'data'), userData())).toEqual({ kind: 'unchanged' })
+    expect(library.dir).toBe(join(dir, 'data'))
+  })
+
+  it('takes in notes another computer wrote to the folder', async () => {
+    const library = await Library.load(join(dir, 'data'))
+    const doc = await library.importFile(await bookFile('Attention.pdf'))
+    await library.addAnnotation(highlight(doc.id))
+    await library.watch()
+    try {
+      const changed = new Promise((resolve) => library.once('annotations', resolve))
+      const synced = { version: 1, annotations: [highlight(doc.id, { note: 'written elsewhere' })] }
+      await writeFile(join(dir, 'data', 'annotations', `${doc.id}.json`), JSON.stringify(synced))
+      await changed
+      expect(library.annotations(doc.id)).toMatchObject([{ note: 'written elsewhere' }])
+    } finally {
+      library.unwatch()
+    }
+  })
+})
+
 describe('MCP server', () => {
   let library: Library
   let server: McpHttpServer
@@ -155,6 +241,15 @@ describe('MCP server', () => {
     const payload = JSON.parse(result.content[0].text)
     expect(payload.total).toBe(1)
     expect(payload.annotations[0]).toMatchObject({ text: 'multi-head attention', note: 'key idea', documentTitle: 'Attention' })
+  })
+
+  it('tells an agent which highlights were not found in the current version of the book', async () => {
+    const [attention] = library.documents()
+    await library.addAnnotation(highlight(attention.id, { id: 'h2', unplaced: true, note: '' }))
+    const response = await call({ method: 'tools/call', params: { name: 'get_annotations', arguments: { documentId: attention.id } } })
+    const { annotations } = JSON.parse((await response.json()).result.content[0].text)
+    expect(annotations.find((a: { id: string }) => a.id === 'h2')).toMatchObject({ unplaced: true })
+    expect(annotations.find((a: { id: string }) => a.id === 'h1')).not.toHaveProperty('unplaced')
   })
 
   it('describes both sides of a split reader, the pane the user works in first', async () => {

@@ -31,6 +31,14 @@ export interface LumenApi {
     get(): Promise<Settings>
     set(patch: Partial<Settings>): Promise<Settings>
   }
+  folder: {
+    /** The folder holding highlights, notes, reading progress and settings; books stay where they are. */
+    get(): Promise<string>
+    /** Asks the user for a folder and moves the library there, merging it with a library already in that folder. */
+    change(): Promise<FolderChange>
+    /** Opens the folder in the system file manager. */
+    show(): void
+  }
   reading: {
     /** The panes on screen, the focused pane first; empty in the library. */
     report(contexts: ReadingContext[]): void
@@ -46,6 +54,15 @@ export interface LumenApi {
     openExternal(url: string): void
   }
 }
+
+/**
+ * What picking a library folder did. `overlapping`: the folder is inside the current library folder or holds it.
+ * `failed`: the folder could not be used, with the system's reason.
+ */
+export type FolderChange =
+  | { kind: 'canceled' | 'unchanged' | 'overlapping' }
+  | { kind: 'moved' | 'merged'; path: string }
+  | { kind: 'failed'; message: string }
 
 /** Book bytes are served by the `book:` protocol; the fingerprint tells versions of the file apart. */
 export const bookUrl = (doc: Pick<DocumentRecord, 'id' | 'fileName' | 'fingerprint'>) =>
@@ -72,6 +89,9 @@ export const IPC = {
   annotationsChanged: 'annotations:changed',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
+  folderGet: 'folder:get',
+  folderChange: 'folder:change',
+  folderShow: 'folder:show',
   readingReport: 'reading:report',
   readingVisibleTextRequest: 'reading:visible-text-request',
   readingVisibleTextReply: 'reading:visible-text-reply',
