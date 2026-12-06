@@ -1,9 +1,10 @@
 import { createContext, useContext } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
-import type { Annotation, Bookmark, DocumentRecord, Highlight, HighlightColor, Locator } from '@shared/model'
+import type { Annotation, Bookmark, DocumentRecord, Highlight, HighlightColor, Locator, Relocation } from '@shared/model'
 import type { DocumentView, NavigationTarget, Position, SearchHit, SearchOptions, TextSelection } from '../formats/types'
-import { showToast } from '../app/store'
+import { showToast, useApp } from '../app/store'
+import { reanchor } from './reanchor'
 
 const lumen = window.lumen
 
@@ -49,6 +50,8 @@ export interface ReaderState {
   search: SearchState
   /** Bumped to ask the search field for focus. */
   searchFocus: number
+  /** Annotation whose card the notes panel brings into view. */
+  noteFocus: string | null
 }
 
 const emptySearch: SearchState = {
@@ -104,6 +107,7 @@ export class ReaderSession {
     zoom: null,
     search: emptySearch,
     searchFocus: 0,
+    noteFocus: null,
   }))
 
   #searchAbort: AbortController | null = null
@@ -144,7 +148,10 @@ export class ReaderSession {
       const stored = await lumen.annotations.list(doc.id)
       if (this.state.view === view) this.#set({ annotations: inReadingOrder(view, stored) })
     })
+    const reanchoring = new AbortController()
+    void this.#reanchor(doc, view, annotations, reanchoring.signal)
     return () => {
+      reanchoring.abort()
       this.flushNote()
       for (const off of offs) off()
       offAnnotations()
@@ -152,6 +159,28 @@ export class ReaderSession {
       this.#searchAbort = null
       this.#set({ doc: null, view: null, position: null, annotations: [], popover: null, back: null, zoom: null, search: emptySearch })
     }
+  }
+
+  /**
+   * Finds annotations made on an earlier version of the file in this one, in the background. Places found so far are
+   * kept when the book closes midway; the rest are looked for next time. Highlights not found are reported once.
+   */
+  async #reanchor(doc: DocumentRecord, view: DocumentView, annotations: Annotation[], signal: AbortSignal) {
+    const pending = annotations.filter((a) => a.anchoredTo !== doc.fingerprint)
+    if (!pending.length) return
+    let results: Relocation[]
+    try {
+      results = await reanchor(pending, view.textUnits(), signal)
+      if (results.length) await lumen.annotations.relocate(doc.id, doc.fingerprint, results)
+    } catch (error) {
+      if (!signal.aborted) showToast(`Couldn't place notes in this version: ${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+    const lost = results.filter((r) => 'unplaced' in r)
+    if (signal.aborted || !lost.length) return
+    const count = `${lost.length} highlight${lost.length > 1 ? 's' : ''} not found in this version`
+    const split = useApp.getState().panes.length > 1
+    showToast(split ? `${doc.title} · ${count}` : count, { label: 'Show', run: () => this.showNote(lost[0].id) })
   }
 
   // --------------------------------------------------------------- navigation
@@ -213,6 +242,15 @@ export class ReaderSession {
     const { annotations, doc } = this.state
     const annotation = annotations.find((a) => a.id === id)
     if (annotation && doc) void this.navigate(annotationTarget(annotation, doc))
+  }
+
+  /** Opens the notes panel at an annotation's card. */
+  showNote(id: string) {
+    this.#set({ panel: 'notes', noteFocus: id })
+  }
+
+  noteShown() {
+    this.#set({ noteFocus: null })
   }
 
   toggleToc(open = !this.state.toc) {

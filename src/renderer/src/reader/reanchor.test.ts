@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Annotation, Bookmark, Highlight, Locator, Relocation } from '@shared/model'
-import { holdsHighlights, reanchor, type TextPoint, type TextUnits } from './reanchor'
+import type { TextPoint, TextUnits } from '../formats/types'
+import { holdsHighlights, reanchor } from './reanchor'
 
 /** Deterministic filler prose: every page different, no phrase repeated by accident. */
 function prose(seed: number, words: number) {

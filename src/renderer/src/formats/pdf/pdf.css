@@ -81,3 +81,15 @@
   background: rgb(255 120 0 / 0.6);
   outline: 2px solid rgb(255 120 0);
 }
+
+/* Text laid out at scale 1 to place highlights on pages that are not drawn; never seen. */
+.textLayer.lumen-offscreen-text {
+  inset: auto;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  --total-scale-factor: 1;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}

@@ -84,6 +84,25 @@ export interface Capabilities {
 
 export type NavigationTarget = { anchor: string } | { fraction: number } | { tocId: string }
 
+/** A raw text offset inside one text unit (a PDF page, an EPUB section). */
+export interface TextPoint {
+  unit: number
+  offset: number
+}
+
+/** The open document as consecutive units of plain text, for finding passages of an earlier version again. */
+export interface TextUnits {
+  readonly count: number
+  /** The unit's text as a selection of it reads, so quotes taken from selections are found in it. */
+  text(unit: number): Promise<string>
+  /** Unit an anchor of an earlier version of this book points into, when the anchor tells. */
+  unitOf(locator: Locator): number | undefined
+  /** Highlight locator of the text from `from` to `to`; undefined when the format cannot mark it. */
+  locate(from: TextPoint, to: TextPoint): Promise<Locator | undefined>
+  /** Position locator at a fraction of the document. */
+  positionAt(fraction: number): Promise<Locator>
+}
+
 export interface DocumentViewEvents {
   relocate: Position
   /** A text selection was made (or cleared, with null). */
@@ -130,6 +149,8 @@ export interface DocumentView {
   /** Locator of what is on screen now, for bookmarks. */
   currentLocator(): Locator | undefined
   visibleText(): Promise<string>
+  /** The document's text, read independently of what is on screen; each call reads afresh. */
+  textUnits(): TextUnits
 
   setAppearance(appearance: Appearance): void
   zoom(command: ZoomCommand): void

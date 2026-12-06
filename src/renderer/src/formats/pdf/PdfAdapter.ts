@@ -1,4 +1,4 @@
-import { AnnotationEditorType, AnnotationMode, getDocument, GlobalWorkerOptions } from 'pdfjs-dist'
+import { AnnotationEditorType, AnnotationMode, getDocument, GlobalWorkerOptions, TextLayer } from 'pdfjs-dist'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import type { TextItem } from 'pdfjs-dist/types/src/display/api'
 import { EventBus, LinkTarget, PDFLinkService, PDFViewer, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs'
@@ -20,7 +20,9 @@ import type {
   SearchHit,
   SearchOptions,
   SearchProgress,
+  TextPoint,
   TextSelection,
+  TextUnits,
   TocItem,
   ZoomCommand,
 } from '../types'
@@ -75,6 +77,36 @@ const TITLE_HEIGHT_SHARE = 0.95
 /** "attention_is-all.you-need.pdf" → "attention is all you need". */
 function prettyFileStem(fileName: string) {
   return fileName.replace(/\.[^.]+$/, '').replace(/[_.-]+/g, ' ').trim()
+}
+
+type PdfPointMapper = Pick<PageView['viewport'], 'convertToPdfPoint'>
+
+function toPdfRect(viewport: PdfPointMapper, origin: DOMRect, r: DOMRect): Rect {
+  const [x1, y1] = viewport.convertToPdfPoint(r.left - origin.left, r.top - origin.top)
+  const [x2, y2] = viewport.convertToPdfPoint(r.right - origin.left, r.bottom - origin.top)
+  return normalizeRect(x1, y1, x2, y2)
+}
+
+/** PDF-space line boxes of `match` in a text layer whose page box starts at `origin` on screen. */
+function rectsOfText(viewport: PdfPointMapper, origin: DOMRect, spans: HTMLElement[], text: PageText, match: TextMatch): Rect[] {
+  const from = text.positionOf(match.start)
+  const to = text.positionOf(match.end)
+  const rects: Rect[] = []
+  for (let item = from.item; item <= to.item; item++) {
+    const node = spans[item]?.firstChild
+    if (!node || node.nodeType !== Node.TEXT_NODE) continue
+    const length = (node.textContent ?? '').length
+    const range = document.createRange()
+    range.setStart(node, Math.min(item === from.item ? from.offset : 0, length))
+    range.setEnd(node, Math.min(item === to.item ? to.offset : length, length))
+    for (const r of range.getClientRects()) rects.push(toPdfRect(viewport, origin, r))
+  }
+  return mergeLineRects(rects)
+}
+
+/** Fraction of the page box `box` above PDF y `top`. */
+function fractionAbove(box: number[], top: number) {
+  return Math.min(Math.max((box[3] - top) / (box[3] - box[1]), 0), 1)
 }
 
 class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentView {
@@ -553,7 +585,7 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
         const piece = document.createRange()
         piece.setStart(node, from)
         piece.setEnd(node, to)
-        for (const r of piece.getClientRects()) rects.push(this.#toPdfRect(view, origin, r))
+        for (const r of piece.getClientRects()) rects.push(toPdfRect(view.viewport, origin, r))
         start = Math.min(start, text.offsetOf(item, from))
         end = Math.max(end, text.offsetOf(item, to))
       })
@@ -592,14 +624,7 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
   /** Fraction of page `page` above PDF y `top`. */
   #withinPage(page: number, top: number) {
     const box = this.#pageView(page).pdfPage?.view
-    if (!box) return 0
-    return Math.min(Math.max((box[3] - top) / (box[3] - box[1]), 0), 1)
-  }
-
-  #toPdfRect(view: PageView, origin: DOMRect, r: DOMRect): Rect {
-    const [x1, y1] = view.viewport.convertToPdfPoint(r.left - origin.left, r.top - origin.top)
-    const [x2, y2] = view.viewport.convertToPdfPoint(r.right - origin.left, r.bottom - origin.top)
-    return normalizeRect(x1, y1, x2, y2)
+    return box ? fractionAbove(box, top) : 0
   }
 
   clearSelection() {
@@ -736,26 +761,60 @@ class PdfDocumentView extends Emitter<DocumentViewEvents> implements DocumentVie
     layer.querySelectorAll('.lumen-search').forEach((el) => el.remove())
     const origin = view.div.getBoundingClientRect()
     for (const mark of marks) {
-      mark.rects ??= this.#rectsOfText(view, origin, spans, text, mark.match)
+      mark.rects ??= rectsOfText(view.viewport, origin, spans, text, mark.match)
       const current = this.#currentHit?.page === view.id && this.#currentHit.start === mark.match.start
       for (const rect of mark.rects) place(rect, current ? 'lumen-search current' : 'lumen-search')
     }
   }
 
-  #rectsOfText(view: PageView, origin: DOMRect, spans: HTMLElement[], text: PageText, match: TextMatch): Rect[] {
-    const from = text.positionOf(match.start)
-    const to = text.positionOf(match.end)
-    const rects: Rect[] = []
-    for (let item = from.item; item <= to.item; item++) {
-      const node = spans[item]?.firstChild
-      if (!node || node.nodeType !== Node.TEXT_NODE) continue
-      const length = (node.textContent ?? '').length
-      const range = document.createRange()
-      range.setStart(node, Math.min(item === from.item ? from.offset : 0, length))
-      range.setEnd(node, Math.min(item === to.item ? to.offset : length, length))
-      for (const r of range.getClientRects()) rects.push(this.#toPdfRect(view, origin, r))
+  // ---- text units ---------------------------------------------------------------------------------
+
+  textUnits(): TextUnits {
+    return {
+      count: this.#doc.numPages,
+      text: async (unit) => (await this.#pageText(unit + 1)).text,
+      unitOf: (locator) => {
+        const anchor = decodeAnchor(locator.anchor)
+        return anchor && anchor.p - 1
+      },
+      locate: (from, to) => this.#locateText(from, to),
+      positionAt: async (fraction) => {
+        const { page, within } = this.#pageAt(fraction)
+        return this.#locatorFor(page, within, encodeAnchor({ p: page }))
+      },
     }
-    return mergeLineRects(rects)
+  }
+
+  /** A highlight anchor for text that may be on a page never drawn, laid out in an invisible text layer of its own. */
+  async #locateText(from: TextPoint, to: TextPoint): Promise<Locator | undefined> {
+    const segs: PdfSegment[] = []
+    let box: number[] | undefined
+    for (let page = from.unit + 1; page <= to.unit + 1; page++) {
+      const text = await this.#pageText(page)
+      const match = { start: page === from.unit + 1 ? from.offset : 0, end: page === to.unit + 1 ? to.offset : text.text.length }
+      const pdfPage = await this.#doc.getPage(page)
+      box ??= pdfPage.view
+      const viewport = pdfPage.getViewport({ scale: 1, rotation: 0 })
+      const container = document.createElement('div')
+      container.className = 'textLayer lumen-offscreen-text'
+      document.body.append(container)
+      try {
+        const layer = new TextLayer({
+          textContentSource: await pdfPage.getTextContent({ includeMarkedContent: true, disableNormalization: true }),
+          container,
+          viewport,
+        })
+        await layer.render()
+        const spans = layer.textDivs.filter((div) => div.isConnected)
+        const rects = rectsOfText(viewport, container.getBoundingClientRect(), spans, text, match)
+        if (rects.length) segs.push({ p: page, r: rects.map(roundRect) })
+      } finally {
+        container.remove()
+      }
+    }
+    if (!segs.length || !box) return undefined
+    const first = segs[0].p
+    return this.#locatorFor(first, fractionAbove(box, topOf(segs[0].r)), encodeAnchor({ p: first, segs }))
   }
 
   // ---- misc -----------------------------------------------------------------------------------

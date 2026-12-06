@@ -31,7 +31,13 @@ interface AppState {
   focusedPane: number | null
   /** Side-by-side panes turn pages together. */
   linked: boolean
-  toast: { id: number; text: string } | null
+  toast: Toast | null
+}
+
+export interface Toast {
+  id: number
+  text: string
+  action?: { label: string; run: () => void }
 }
 
 export const useApp = create<AppState>(() => ({
@@ -146,8 +152,8 @@ export async function updateSettings(patch: Partial<Settings>) {
   await lumen.settings.set(patch)
 }
 
-export function showToast(text: string) {
-  useApp.setState({ toast: { id: Date.now(), text } })
+export function showToast(text: string, action?: Toast['action']) {
+  useApp.setState({ toast: { id: Date.now(), text, action } })
 }
 
 /** Adds dropped files to the library; a single dropped book opens right away, in the pane it was dropped on. */

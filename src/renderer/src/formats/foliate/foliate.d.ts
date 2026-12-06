@@ -32,7 +32,7 @@ declare module '@foliate/view.js' {
     toc?: FoliateTocItem[]
     dir?: string
     rendition?: { layout?: string }
-    sections: { linear?: string }[]
+    sections: { linear?: string; createDocument?: () => Document | Promise<Document> }[]
     getCover?(): Promise<Blob | null>
     /** Revokes the blob URLs the book created for its sections and resources. */
     destroy?(): void

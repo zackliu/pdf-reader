@@ -1,4 +1,5 @@
 import { QUOTE_CONTEXT_CHARS, type Annotation, type Highlight, type Locator, type Quote, type Relocation } from '@shared/model'
+import type { TextPoint, TextUnits } from '../formats/types'
 import { closestSubstring, effectiveLength, normalize, similarity, type NormalizedText } from './textMatch'
 
 /**
@@ -6,24 +7,6 @@ import { closestSubstring, effectiveLength, normalize, similarity, type Normaliz
  * used to be; it is placed only when the text and its surroundings agree well enough, because a highlight on the
  * wrong passage is worse than a highlight left unplaced. Bookmarks follow the shift of the nearest placed highlight.
  */
-
-/** A raw text offset inside one text unit (a PDF page, an EPUB section). */
-export interface TextPoint {
-  unit: number
-  offset: number
-}
-
-/** The open document as consecutive units of plain text, as a format provides it. */
-export interface TextUnits {
-  readonly count: number
-  text(unit: number): Promise<string>
-  /** Unit an anchor of an earlier version of this book points into, when the anchor tells. */
-  unitOf(locator: Locator): number | undefined
-  /** Highlight locator of the text from `from` to `to`; undefined when the format cannot mark it. */
-  locate(from: TextPoint, to: TextPoint): Promise<Locator | undefined>
-  /** Position locator at a fraction of the document. */
-  positionAt(fraction: number): Promise<Locator>
-}
 
 /** Normalized characters of surrounding text compared on each side. */
 const CONTEXT = 40

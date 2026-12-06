@@ -18,6 +18,7 @@ import type {
   SearchOptions,
   SearchProgress,
   TextSelection,
+  TextUnits,
   TocItem,
   ZoomCommand,
 } from '../types'
@@ -309,6 +310,62 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
       .trim()
   }
 
+  // ---- text units ---------------------------------------------------------------------------
+
+  /** Sections read from the book, not the screen; text is their body's text nodes in order, as a selection reads. */
+  textUnits(): TextUnits {
+    const sections = this.#view.book.sections
+    const texts = new Map<number, Promise<SectionText>>()
+    const sectionText = (index: number) => {
+      let text = texts.get(index)
+      if (!text) {
+        text = readSection(sections[index]?.createDocument)
+        texts.set(index, text)
+      }
+      return text
+    }
+    const locator = (index: number, within: number, range?: Range): Locator => {
+      const fraction = this.#fractionIn(index, within)
+      return { anchor: this.#view.getCFI(index, range), fraction, ...this.describe(fraction) }
+    }
+    return {
+      count: sections.length,
+      text: async (unit) => (await sectionText(unit)).text,
+      unitOf: (old) => (old.anchor ? this.#view.resolveNavigation(old.anchor)?.index : undefined),
+      locate: async (from, to) => {
+        // A CFI range stays inside one section.
+        if (from.unit !== to.unit) return undefined
+        const section = await sectionText(from.unit)
+        if (!section.doc) return undefined
+        const range = section.doc.createRange()
+        range.setStart(...section.pointAt(from.offset, false))
+        range.setEnd(...section.pointAt(to.offset, true))
+        return locator(from.unit, from.offset / Math.max(1, section.text.length), range)
+      },
+      positionAt: async (fraction) => {
+        const fractions = this.#view.getSectionFractions()
+        let index = 0
+        while (index + 1 < sections.length && (fractions[index + 1] ?? 1) <= fraction) index++
+        const start = fractions[index] ?? 0
+        const within = Math.min(1, Math.max(0, (fraction - start) / Math.max(Number.EPSILON, (fractions[index + 1] ?? 1) - start)))
+        const section = await sectionText(index)
+        if (!section.doc || !section.text) return locator(index, 0)
+        const range = section.doc.createRange()
+        range.setStart(...section.pointAt(Math.round(within * section.text.length), false))
+        range.collapse(true)
+        return locator(index, within, range)
+      },
+    }
+  }
+
+  /** Book fraction at `within` (0..1) of section `index`. */
+  #fractionIn(index: number, within: number) {
+    const fractions = this.#view.getSectionFractions()
+    const start = fractions[index] ?? 0
+    const end = fractions[index + 1] ?? 1
+    return Math.min(1, Math.max(0, start + (end - start) * within))
+  }
+
   // ---- highlights and search ----------------------------------------------------------------
 
   setHighlights(marks: HighlightMark[]) {
@@ -448,6 +505,42 @@ class FoliateDocumentView extends Emitter<DocumentViewEvents> implements Documen
 }
 
 /** Maps a rectangle inside a book iframe to window coordinates. */
+/** A section's text and where each of its text nodes starts in it. */
+interface SectionText {
+  doc: Document | null
+  text: string
+  /** DOM point of text offset `offset`; `end` puts an offset on a node boundary at the end of the earlier node. */
+  pointAt(offset: number, end: boolean): [Node, number]
+}
+
+async function readSection(createDocument: (() => Document | Promise<Document>) | undefined): Promise<SectionText> {
+  const doc = createDocument ? await createDocument() : null
+  const root = doc?.body ?? doc?.documentElement
+  const nodes: Text[] = []
+  const starts: number[] = []
+  let text = ''
+  if (doc && root) {
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      starts.push(text.length)
+      nodes.push(node as Text)
+      text += (node as Text).data
+    }
+  }
+  const pointAt = (offset: number, end: boolean): [Node, number] => {
+    if (!nodes.length) return [root!, 0]
+    let lo = 0
+    let hi = nodes.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (end ? starts[mid] < offset : starts[mid] <= offset) lo = mid
+      else hi = mid - 1
+    }
+    return [nodes[lo], Math.min(Math.max(0, offset - starts[lo]), nodes[lo].length)]
+  }
+  return { doc, text, pointAt }
+}
+
 function toWindowRect(doc: Document, rect: DOMRect): DOMRect {
   const frame = doc.defaultView?.frameElement?.getBoundingClientRect()
   return new DOMRect(rect.x + (frame?.x ?? 0), rect.y + (frame?.y ?? 0), rect.width, rect.height)

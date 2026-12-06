@@ -1713,3 +1713,25 @@ textarea {
   box-shadow: var(--shadow);
   animation: pop-in 0.15s ease-out;
 }
+
+.toast:has(.toast-action) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-right: 8px;
+}
+
+.toast-action {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--chrome) 14%, transparent);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: color-mix(in srgb, var(--chrome) 24%, transparent);
+}

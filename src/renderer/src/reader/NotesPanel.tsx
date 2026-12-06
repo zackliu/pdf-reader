@@ -47,8 +47,9 @@ function where(annotation: Annotation) {
 function HighlightCard({ highlight }: { highlight: Highlight }) {
   const session = useSession()
   const [editing, setEditing] = useState(false)
+  const ref = useFocusedCard(highlight.id)
   return (
-    <div className="note-card" onClick={() => session.revealAnnotation(highlight.id)}>
+    <div ref={ref} className="note-card" onClick={() => session.revealAnnotation(highlight.id)}>
       <div className="note-quote" style={{ borderColor: HIGHLIGHT_FILL[highlight.color] }}>
         {highlight.quote.text}
       </div>
@@ -74,8 +75,9 @@ function HighlightCard({ highlight }: { highlight: Highlight }) {
 
 function BookmarkCard({ annotation }: { annotation: Annotation }) {
   const session = useSession()
+  const ref = useFocusedCard(annotation.id)
   return (
-    <div className="note-card bookmark" onClick={() => session.revealAnnotation(annotation.id)}>
+    <div ref={ref} className="note-card bookmark" onClick={() => session.revealAnnotation(annotation.id)}>
       <div className="note-meta">
         <Bookmark size={14} fill="currentColor" className="bookmark-icon" />
         <span className="note-where">{where(annotation) || `${Math.round(annotation.locator.fraction * 100)}%`}</span>
@@ -87,6 +89,21 @@ function BookmarkCard({ annotation }: { annotation: Annotation }) {
       </div>
     </div>
   )
+}
+
+/** Brings the card into view, with a brief flash, when the session asks for it. */
+function useFocusedCard(id: string) {
+  const session = useSession()
+  const focused = useReader((s) => s.noteFocus === id)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const card = ref.current
+    if (!focused || !card) return
+    card.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    card.animate([{ boxShadow: '0 0 0 2px var(--accent)' }, { boxShadow: '0 0 0 2px transparent' }], { duration: 1400, easing: 'ease-out' })
+    session.noteShown()
+  }, [focused, session])
+  return ref
 }
 
 /** Saves as the user types; leaving the field (blur, Esc) ends editing. */

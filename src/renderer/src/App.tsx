@@ -5,6 +5,7 @@ import { closeBook, focusPane, importFiles, openBook, showToast, useApp } from '
 import { ErrorBoundary } from './ui/ErrorBoundary'
 
 const TOAST_MS = 4000
+const ACTION_TOAST_MS = 8000
 
 export function App() {
   const ready = useApp((s) => s.ready)
@@ -103,16 +104,34 @@ function useFileDrop() {
     }
   }, [])
   return target && { ...target, end: () => setTarget(null) }
-}function Toast() {
+}
+
+/** A toast with a button stays longer and waits while the pointer is on it. */
+function Toast() {
   const toast = useApp((s) => s.toast)
+  const [hovered, setHovered] = useState(false)
+  useEffect(() => setHovered(false), [toast])
   useEffect(() => {
-    if (!toast) return
-    const timer = setTimeout(() => useApp.setState({ toast: null }), TOAST_MS)
+    if (!toast || hovered) return
+    const timer = setTimeout(() => useApp.setState({ toast: null }), toast.action ? ACTION_TOAST_MS : TOAST_MS)
     return () => clearTimeout(timer)
-  }, [toast])
-  return toast ? (
-    <div key={toast.id} className="toast" role="status">
-      {toast.text}
+  }, [toast, hovered])
+  if (!toast) return null
+  const { action } = toast
+  return (
+    <div key={toast.id} className="toast" role="status" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+      <span>{toast.text}</span>
+      {action && (
+        <button
+          className="toast-action"
+          onClick={() => {
+            useApp.setState({ toast: null })
+            action.run()
+          }}
+        >
+          {action.label}
+        </button>
+      )}
     </div>
-  ) : null
+  )
 }
