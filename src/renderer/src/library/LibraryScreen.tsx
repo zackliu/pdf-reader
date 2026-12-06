@@ -5,6 +5,7 @@ import { McpButton } from '../app/McpMenu'
 import { filterBooks, openBook, pickFiles, useApp } from '../app/store'
 import { BookCover } from '../ui/BookCover'
 import { IconButton } from '../ui/controls'
+import { LibraryFolderButton } from './LibraryFolder'
 
 const lumen = window.lumen
 const CONFIRM_MS = 3000
@@ -37,6 +38,7 @@ export function LibraryScreen() {
           <IconButton label="Add books" onClick={() => void pickFiles()}>
             <Plus size={20} />
           </IconButton>
+          <LibraryFolderButton />
           <McpButton />
         </div>
       </header>

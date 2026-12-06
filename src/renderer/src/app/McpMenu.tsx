@@ -34,11 +34,11 @@ function McpMenu({ status }: { status: McpStatus }) {
   const chosen = CLIENTS[client]
   return (
     <div className="mcp">
-      <div className="mcp-head">
+      <div className="menu-head">
         <Bot size={20} />
         <div>
-          <div className="mcp-title">AI agents</div>
-          <div className={`mcp-state ${status.running ? 'on' : 'off'}`}>
+          <div className="menu-title">AI agents</div>
+          <div className={`menu-subtitle ${status.running ? 'on' : 'off'}`}>
             {status.running ? 'Agents can read your highlights and notes' : status.error}
           </div>
         </div>
