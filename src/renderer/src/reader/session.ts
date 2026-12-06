@@ -12,6 +12,8 @@ const lumen = window.lumen
 export const MAX_SEARCH_HITS = 2000
 
 const NOTE_SAVE_DELAY_MS = 400
+/** Files whose annotations from an earlier version are being placed now, as `docId:fingerprint`. */
+const placingFiles = new Set<string>()
 
 export type Popover =
   | { kind: 'selection'; selection: TextSelection }
@@ -204,7 +206,7 @@ export class ReaderSession {
     return () => {
       offLibrary()
       reanchoring.abort()
-      this.flushNote()
+      void this.flushNote()
       for (const off of offs) off()
       offAnnotations()
       this.#searchAbort?.abort()
@@ -255,7 +257,10 @@ export class ReaderSession {
    */
   async #reanchor(doc: DocumentRecord, view: DocumentView, annotations: Annotation[], signal: AbortSignal) {
     const pending = annotations.filter((a) => placement(a, doc) === 'pending')
-    if (!pending.length) return
+    // Two panes on the same file share the work: the other pane takes the places from the library when they arrive.
+    const key = `${doc.id}:${doc.fingerprint}`
+    if (!pending.length || placingFiles.has(key)) return
+    placingFiles.add(key)
     let results: Relocation[]
     try {
       results = await reanchor(pending, view.textUnits(), signal)
@@ -263,6 +268,8 @@ export class ReaderSession {
     } catch (error) {
       if (!signal.aborted) showToast(`Couldn't place notes in this version: ${error instanceof Error ? error.message : String(error)}`)
       return
+    } finally {
+      placingFiles.delete(key)
     }
     const lost = results.filter((r) => 'unplaced' in r)
     if (signal.aborted || !lost.length) return
@@ -439,17 +446,18 @@ export class ReaderSession {
   }
 
   draftNote(id: string, text: string) {
-    if (this.#pendingNote && this.#pendingNote.id !== id) this.flushNote()
+    if (this.#pendingNote && this.#pendingNote.id !== id) void this.flushNote()
     if (this.#pendingNote) clearTimeout(this.#pendingNote.timer)
-    this.#pendingNote = { id, text, timer: setTimeout(() => this.flushNote(), NOTE_SAVE_DELAY_MS) }
+    this.#pendingNote = { id, text, timer: setTimeout(() => void this.flushNote(), NOTE_SAVE_DELAY_MS) }
   }
 
-  flushNote() {
+  /** Saves the note being typed now; resolves once it is stored. */
+  async flushNote() {
     const note = this.#pendingNote
     if (!note) return
     clearTimeout(note.timer)
     this.#pendingNote = null
-    void this.updateHighlight(note.id, { note: note.text })
+    await this.updateHighlight(note.id, { note: note.text })
   }
 
   async removeAnnotation(id: string) {

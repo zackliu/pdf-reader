@@ -144,6 +144,8 @@ describe('Book versions', () => {
     expect(library.versionCandidates(copy.id)).toEqual([book])
     const edition = await add('价格行为学 第二版.pdf', false)
     expect(library.versionCandidates(edition.id)).toEqual([chinese])
+    const final = await add('Superforecasting_final_2024-03-01.pdf', false)
+    expect(library.versionCandidates(final.id).map((d) => d.fileName)).toEqual(['Superforecasting.pdf'])
 
     await library.keepSeparate(copy.id)
     expect(library.versionCandidates(copy.id)).toEqual([])
@@ -182,24 +184,28 @@ describe('Book versions', () => {
     await expect(readFile(join(dir, 'data', 'annotations', `${version.id}.json`))).rejects.toThrow()
   })
 
-  it('finds books whose files moved: the one located, then others by name in that folder', async () => {
+  it('finds books whose files moved: the one located, then others from its old folder by name in the new one', async () => {
     const library = await Library.load(join(dir, 'data'))
     await mkdir(join(dir, 'old'))
+    await mkdir(join(dir, 'elsewhere'))
     const paper = await library.importFile(await bookFile('old/paper.pdf', 'first draft'))
     const firstPrint = paper.fingerprint
     await library.addAnnotation(highlight(paper.id, { anchoredTo: firstPrint }))
     const novel = await library.importFile(await bookFile('old/novel.epub', 'novel'))
+    const notes = await library.importFile(await bookFile('elsewhere/notes.pdf', 'my notes'))
     const other = await library.importFile(await bookFile('other.pdf', 'other'))
     await rm(join(dir, 'old'), { recursive: true })
+    await rm(join(dir, 'elsewhere'), { recursive: true })
     await mkdir(join(dir, 'new'))
     await bookFile('new/paper.pdf', 'second draft')
     await bookFile('new/novel.epub', 'novel')
-    expect((await library.missing()).sort()).toEqual([paper.id, novel.id].sort())
+    await bookFile('new/notes.pdf', 'someone else’s notes')
+    expect((await library.missing()).sort()).toEqual([paper.id, novel.id, notes.id].sort())
 
     await expect(library.setFile(paper.id, join(dir, 'new', 'novel.epub'))).rejects.toThrow()
     await library.setFile(paper.id, join(dir, 'new', 'paper.pdf'))
-    expect(await library.relinkFrom(join(dir, 'new'))).toBe(1)
-    expect(await library.missing()).toEqual([])
+    expect(await library.relinkFrom(join(dir, 'old'), join(dir, 'new'))).toBe(1)
+    expect(await library.missing()).toEqual([notes.id])
     const reloaded = await Library.load(join(dir, 'data'))
     expect(reloaded.get(paper.id)).toMatchObject({ filePath: join(dir, 'new', 'paper.pdf') })
     expect(reloaded.get(paper.id)?.fingerprint).not.toBe(firstPrint)
@@ -207,10 +213,13 @@ describe('Book versions', () => {
     expect(reloaded.annotations(paper.id).map((a) => a.anchoredTo)).toEqual([firstPrint])
 
     await library.setFile(paper.id, other.filePath)
-    expect(library.documents().map((d) => [d.id, d.fileName])).toEqual([
-      [paper.id, 'other.pdf'],
-      [novel.id, 'novel.epub'],
-    ])
+    expect(library.documents().map((d) => [d.id, d.fileName]).sort()).toEqual(
+      [
+        [paper.id, 'other.pdf'],
+        [novel.id, 'novel.epub'],
+        [notes.id, 'notes.pdf'],
+      ].sort(),
+    )
   })
 })
 

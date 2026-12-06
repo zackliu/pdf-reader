@@ -146,7 +146,7 @@ export function NoteEditor({ highlight, onDone, autoFocus = true }: { highlight:
   }, [autoFocus])
 
   // Unmounting (popover closed, page turned) must not lose the last keystrokes.
-  useEffect(() => () => session.flushNote(), [session, highlight.id])
+  useEffect(() => () => void session.flushNote(), [session, highlight.id])
 
   const resize = () => {
     const area = ref.current

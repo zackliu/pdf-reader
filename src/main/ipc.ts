@@ -62,8 +62,9 @@ export function registerIpc(library: Library, getWindow: () => BrowserWindow | u
     }
     const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
     if (result.canceled) return null
+    const oldFolder = dirname(book.filePath)
     const doc = await library.setFile(bookId, result.filePaths[0])
-    return { doc, relinked: await library.relinkFrom(dirname(doc.filePath)) }
+    return { doc, relinked: await library.relinkFrom(oldFolder, dirname(doc.filePath)) }
   })
   ipcMain.handle(IPC.libraryReplaceFile, (_e, bookId: string, path: string) => library.setFile(bookId, path))
   ipcMain.handle(IPC.libraryMissing, () => library.missing())

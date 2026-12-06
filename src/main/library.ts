@@ -374,13 +374,11 @@ export class Library extends EventEmitter<{ documents: []; annotations: [docId: 
     if (book === version || book.format !== version.format) throw new Error(`${version.fileName} can't replace the file of ${book.fileName}`)
     const moved = this.annotations(versionId).map((a) => ({ ...a, docId: bookId }))
     await this.#saveAnnotations(bookId, [...this.annotations(bookId), ...moved].sort(byPosition))
-    await this.#replaceContent(book, version.fingerprint, version.size)
+    if (version.fingerprint !== book.fingerprint) await this.#replaceContent(book, version.fingerprint, version.size)
     const { filePath, fileName, title, author } = version
     Object.assign(book, { filePath, fileName, title, author, openedAt: new Date().toISOString() })
-    if (version.hasCover) {
-      await rename(this.coverPath(version), this.coverPath(book))
-      book.hasCover = true
-    }
+    // A cover is made again from the file when the book is shown, so one that never arrived (e.g. still syncing) is no loss.
+    if (version.hasCover) book.hasCover = await rename(this.coverPath(version), this.coverPath(book)).then(() => true, () => book.hasCover)
     this.#data.documents = this.#data.documents.filter((d) => d !== version)
     const versionFile = this.#annotationFile(versionId)
     this.#annotations.delete(versionId)
@@ -409,12 +407,17 @@ export class Library extends EventEmitter<{ documents: []; annotations: [docId: 
     return book
   }
 
-  /** Books whose file is gone take the file of the same name in `folder`, as after moving a folder; returns how many. */
-  async relinkFrom(folder: string): Promise<number> {
+  /**
+   * Books whose file was in `oldFolder` and is gone take the file of the same name in `folder`, as after moving a
+   * folder or reading on another computer; returns how many.
+   */
+  async relinkFrom(oldFolder: string, folder: string): Promise<number> {
     const gone = await this.missing()
     let relinked = 0
     for (const docId of gone) {
-      const candidate = join(folder, this.require(docId).fileName)
+      const book = this.require(docId)
+      if (!samePath(dirname(book.filePath), oldFolder)) continue
+      const candidate = join(folder, book.fileName)
       if (this.#data.documents.some((doc) => samePath(doc.filePath, candidate)) || !(await exists(candidate))) continue
       await this.setFile(docId, candidate)
       relinked++

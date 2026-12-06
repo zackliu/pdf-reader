@@ -255,7 +255,10 @@ class Matcher {
 }
 
 function expectedUnit(units: TextUnits, locator: Locator) {
-  return units.unitOf(locator) ?? Math.round(locator.fraction * (units.count - 1))
+  const unit = units.unitOf(locator)
+  // A section or page the new version no longer has falls back to the same place by proportion.
+  if (unit !== undefined && unit >= 0 && unit < units.count) return unit
+  return clamp(Math.round(locator.fraction * (units.count - 1)), 0, units.count - 1)
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high)
@@ -309,11 +312,18 @@ export async function holdsHighlights(highlights: readonly Highlight[], units: T
   const sample = Array.from({ length: Math.min(PROBES, placed.length) }, (_, i) => placed[Math.floor(i * step)])
   if (!sample.length) return false
   const matcher = new Matcher(new Corpus(units))
+  const needed = Math.max(Math.min(2, sample.length), Math.ceil(sample.length / 2))
   let found = 0
-  for (const highlight of sample) {
+  let drift = 0
+  for (const [i, highlight] of sample.entries()) {
+    if (found >= needed || found + sample.length - i < needed) break
+    await new Promise((resolve) => setTimeout(resolve))
     if (signal.aborted) return false
-    const placement = await matcher.place(highlight.quote, expectedUnit(units, highlight.locator), true)
-    if (placement?.context !== undefined && placement.context >= 0.5) found++
+    const hinted = expectedUnit(units, highlight.locator)
+    const placement = await matcher.place(highlight.quote, clamp(hinted + drift, 0, units.count - 1), true)
+    if (placement?.context === undefined || placement.context < 0.5) continue
+    found++
+    drift = placement.from.unit - hinted
   }
-  return found >= Math.min(2, sample.length) && found * 2 >= sample.length
+  return found >= needed
 }

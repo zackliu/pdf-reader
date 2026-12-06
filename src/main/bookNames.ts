@@ -10,12 +10,13 @@ const MIN_TITLE = 4
 const VERSION_MARKS = [
   /\(\d+\)/g,
   /\b(copy|final|draft|rev(ised|ision)?\d*|v\d+(\.\d+)*|ed(ition)?\d*)\b/g,
-  /\d{4}[-_.]?\d{2}[-_.]?\d{2}/g,
+  /\d{4}[-. ]?\d{2}[-. ]?\d{2}/g,
   /副本|终稿|定稿|修订版?|精校版?|第.{1,3}版/g,
 ]
 
 function core(name: string) {
-  let text = name.normalize('NFKC').toLowerCase()
+  // "_" joins words in file names; as a word character it would hide marks like "_final" from \b.
+  let text = name.normalize('NFKC').toLowerCase().replace(/_/g, ' ')
   for (const mark of VERSION_MARKS) text = text.replace(mark, ' ')
   return text.replace(/[^\p{L}\p{N}]/gu, '')
 }

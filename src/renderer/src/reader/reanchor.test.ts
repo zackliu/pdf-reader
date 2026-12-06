@@ -149,4 +149,11 @@ describe('holdsHighlights', () => {
     const other = Array.from({ length: 20 }, (_, i) => prose(i + 500, 200))
     expect(await holdsHighlights(highlights, book(other), signal)).toBe(false)
   })
+
+  it('looks by proportion for highlights in sections the new version no longer has', async () => {
+    const long = Array.from({ length: 40 }, (_, i) => prose(i + 700, 200))
+    const late = [25, 30, 35].map((unit, i) => highlightOn(long, unit, long[unit].split(' ').slice(30, 42).join(' '), `h${i}`))
+    const renamed = { ...book(long), unitOf: () => -1 }
+    expect(await holdsHighlights(late, renamed, signal)).toBe(true)
+  })
 })
