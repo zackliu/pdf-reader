@@ -25,6 +25,8 @@ export interface Pane {
 interface AppState {
   ready: boolean
   docs: DocumentRecord[]
+  /** Ids of library books whose file is gone. */
+  missing: string[]
   settings: Settings
   panes: Pane[]
   /** The pane the keyboard, the window title and AI agents follow. */
@@ -43,6 +45,7 @@ export interface Toast {
 export const useApp = create<AppState>(() => ({
   ready: false,
   docs: [],
+  missing: [],
   settings: DEFAULT_SETTINGS,
   panes: [],
   focusedPane: null,
@@ -53,7 +56,20 @@ export const useApp = create<AppState>(() => ({
 export async function initApp() {
   const [docs, settings] = await Promise.all([lumen.library.list(), lumen.settings.get()])
   useApp.setState({ ready: true, docs, settings })
-  lumen.library.onChanged((docs) => useApp.setState({ docs }))
+  void refreshMissing()
+  lumen.library.onChanged((docs) => {
+    useApp.setState({ docs })
+    void refreshMissing()
+  })
+  // Files may have been moved back or elsewhere while the window was in the background.
+  window.addEventListener('focus', () => {
+    void refreshMissing()
+    retryMissing().catch((error: unknown) => showToast(String(error)))
+  })
+}
+
+async function refreshMissing() {
+  useApp.setState({ missing: await lumen.library.missing() })
 }
 
 let paneCount = 0
@@ -140,15 +156,54 @@ export async function updateToNewVersion(paneId: number) {
   const earlier = pane?.session.state.earlierVersion
   if (!pane || !earlier) return
   const version = pane.book.doc
-  const doc = await lumen.library.takeFile(earlier.doc.id, version.id)
+  const showing = (p: Pane) => p.book.doc.id === version.id || p.book.doc.id === earlier.doc.id
+  let doc: DocumentRecord
+  try {
+    // A note still being typed belongs to the record it was typed on; it moves along only once stored.
+    await Promise.all(useApp.getState().panes.filter(showing).map((p) => p.session.flushNote()))
+    doc = await lumen.library.takeFile(earlier.doc.id, version.id)
+  } catch (error) {
+    showToast(`Couldn't update: ${error instanceof Error ? error.message : String(error)}`)
+    return
+  }
   const { panes, focusedPane } = useApp.getState()
   const reopened = panes.map((p) =>
-    p.book.doc.id === version.id || p.book.doc.id === doc.id
-      ? newPane({ doc, start: p.session.state.moved ? placeIn(p, doc) : undefined })
-      : p,
+    showing(p) ? newPane({ doc, start: p.session.state.moved ? placeIn(p, doc) : undefined }) : p,
   )
   const focused = reopened[panes.findIndex((p) => p.id === focusedPane)]
   useApp.setState({ panes: reopened, focusedPane: focused?.id ?? reopened[0]?.id ?? null })
+}
+
+/** Panes that found their book's file missing open the book once its file is back. */
+async function retryMissing() {
+  for (const waiting of useApp.getState().panes.filter((pane) => pane.book.missing)) {
+    const { doc, missing } = await lumen.library.open(waiting.book.doc.id)
+    const { panes, focusedPane } = useApp.getState()
+    const index = panes.indexOf(waiting)
+    if (missing || index < 0) continue
+    const pane = newPane({ doc })
+    useApp.setState({ panes: panes.with(index, pane), focusedPane: focusedPane === waiting.id ? pane.id : focusedPane })
+  }
+}
+
+/** Asks the reader where the book's file is now; books missing beside it are found too, and panes waiting for them open. */
+export async function locateFile(docId: string) {
+  const found = await lumen.library.locate(docId)
+  if (!found) return
+  if (found.relinked > 0) showToast(`Found ${found.relinked} more book${found.relinked > 1 ? 's' : ''} in that folder`)
+  await retryMissing()
+}
+
+/** A single file of the book's format dropped on a library book becomes its file; other drops are imported. */
+export async function dropOnBook(docId: string, files: File[]) {
+  const doc = useApp.getState().docs.find((d) => d.id === docId)
+  if (!doc || files.length !== 1 || extensionOf(files[0].name) !== doc.format) return importFiles(files)
+  await lumen.library.replaceFile(docId, files[0])
+}
+
+export async function removeBook(docId: string) {
+  await lumen.library.remove(docId)
+  for (const pane of useApp.getState().panes) if (pane.book.doc.id === docId) closePane(pane.id)
 }
 
 export function focusPane(id: number) {

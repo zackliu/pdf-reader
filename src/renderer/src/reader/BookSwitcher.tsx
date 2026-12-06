@@ -87,11 +87,17 @@ function BookList(props: { current?: string; onPick: (id: string) => void; onOpe
 }
 
 function BookRow({ doc, current, onPick }: { doc: DocumentRecord; current: boolean; onPick: () => void }) {
+  const missing = useApp((s) => s.missing.includes(doc.id))
   const progress = doc.location?.fraction
   return (
-    <button type="button" className={`switcher-row${current ? ' current' : ''}`} onClick={onPick}>
+    <button
+      type="button"
+      className={`switcher-row${current ? ' current' : ''}`}
+      title={`${doc.fileName}${missing ? '\nFile not found' : ''}`}
+      onClick={onPick}
+    >
       <span className="mini-cover">
-        <BookCover doc={doc} />
+        <BookCover doc={doc} missing={missing} />
       </span>
       <span className="switcher-text">
         <span className="switcher-title">{doc.title}</span>

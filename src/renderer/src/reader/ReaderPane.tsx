@@ -1,10 +1,12 @@
-import { Bookmark, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Bookmark, ChevronLeft, ChevronRight, FileX } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { bookUrl } from '@shared/api'
+import type { DocumentRecord } from '@shared/model'
 import { coverPng } from '../app/cover'
-import { closePane, focusPane, useApp, type Pane } from '../app/store'
+import { closePane, focusPane, locateFile, removeBook, showToast, useApp, type Pane } from '../app/store'
 import { adapterFor } from '../formats/registry'
 import type { DocumentView } from '../formats/types'
+import { useConfirming } from '../ui/controls'
 import { AnnotationPopover } from './AnnotationPopover'
 import { NotesPanel } from './NotesPanel'
 import { ProgressBar } from './ProgressBar'
@@ -75,7 +77,7 @@ export function ReaderPane({ pane, focused }: { pane: Pane; focused: boolean }) 
     <SessionContext.Provider value={session}>
       <div className={`reader${focused ? ' focused' : ''}`} data-pane={pane.id} onPointerDownCapture={() => focusPane(pane.id)}>
         <TopBar />
-        <ReaderBody hostRef={hostRef} status={status} paneId={pane.id} filePath={book.doc.filePath} onClose={() => closePane(pane.id)} />
+        <ReaderBody hostRef={hostRef} status={status} paneId={pane.id} book={book.doc} onClose={() => closePane(pane.id)} />
         <ProgressBar />
         <AnnotationPopover />
       </div>
@@ -87,7 +89,7 @@ function ReaderBody(props: {
   hostRef: React.RefObject<HTMLDivElement | null>
   status: Status
   paneId: number
-  filePath: string
+  book: DocumentRecord
   onClose: () => void
 }) {
   const { hostRef, status, onClose } = props
@@ -117,15 +119,7 @@ function ReaderBody(props: {
         {status.kind === 'ready' && <StageOverlays />}
         {status.kind === 'ready' && <VersionOffer paneId={props.paneId} />}
         {status.kind === 'loading' && <div className="stage-message loading" />}
-        {status.kind === 'missing' && (
-          <div className="stage-message error">
-            <div className="error-title">The book's file is missing</div>
-            <div className="error-detail">{props.filePath}</div>
-            <button type="button" className="button" onClick={onClose}>
-              {split ? 'Close' : 'Back to library'}
-            </button>
-          </div>
-        )}
+        {status.kind === 'missing' && <MissingFile doc={props.book} />}
         {status.kind === 'error' && (
           <div className="stage-message error">
             <div className="error-title">This book could not be opened</div>
@@ -138,6 +132,31 @@ function ReaderBody(props: {
       </main>
       {panel === 'search' && <SearchPanel />}
       {panel === 'notes' && <NotesPanel />}
+    </div>
+  )
+}
+
+/** The book's file is not where it was: find it, or let the book go. */
+function MissingFile({ doc }: { doc: DocumentRecord }) {
+  const [confirming, confirm] = useConfirming()
+  const folder = doc.filePath.slice(0, doc.filePath.length - doc.fileName.length - 1)
+  return (
+    <div className="stage-message">
+      <FileX size={40} strokeWidth={1.4} className="missing-icon" />
+      <div className="error-title">{doc.fileName}</div>
+      <div className="error-detail">{folder}</div>
+      <div className="stage-actions">
+        <button type="button" className="button" autoFocus onClick={() => locateFile(doc.id).catch((error: unknown) => showToast(String(error)))}>
+          Locate…
+        </button>
+        <button
+          type="button"
+          className={`secondary-button${confirming ? ' confirming' : ''}`}
+          onClick={() => (confirming ? removeBook(doc.id).catch((error: unknown) => showToast(String(error))) : confirm())}
+        >
+          {confirming ? 'Click again to remove' : 'Remove from library'}
+        </button>
+      </div>
     </div>
   )
 }

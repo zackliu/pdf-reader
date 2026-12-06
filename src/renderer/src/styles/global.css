@@ -250,6 +250,45 @@ textarea {
   opacity: 0.6;
 }
 
+.secondary-button.confirming {
+  background: var(--danger);
+  color: white;
+}
+
+.menu-panel.context-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 210px;
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.menu-item > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.menu-item.danger,
+.menu-item.danger > svg {
+  color: var(--danger);
+}
+
 .spinning {
   animation: spin 0.8s linear infinite;
 }
@@ -460,6 +499,7 @@ textarea {
 }
 
 .mini-cover {
+  position: relative;
   flex: none;
   width: 28px;
   aspect-ratio: 2 / 3;
@@ -481,6 +521,18 @@ textarea {
 
 .mini-cover .generated-cover > * {
   display: none;
+}
+
+.mini-cover .missing-badge {
+  right: 2px;
+  bottom: 2px;
+  padding: 1px;
+  border-radius: 3px;
+}
+
+.mini-cover .missing-badge > svg {
+  width: 10px;
+  height: 10px;
 }
 
 .switcher-text {
@@ -827,6 +879,16 @@ textarea {
   color: var(--muted);
   user-select: text;
   margin-bottom: 8px;
+}
+
+.missing-icon {
+  margin-bottom: 4px;
+  color: var(--muted);
+}
+
+.stage-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .edge-nav {
@@ -1717,6 +1779,38 @@ textarea {
 
 .book-card:hover .format {
   opacity: 1;
+}
+
+/* The book took a new file. */
+.cover.pulse {
+  animation: cover-pulse 0.7s ease-out;
+}
+
+@keyframes cover-pulse {
+  from {
+    box-shadow: 0 0 0 0 var(--accent), 0 6px 18px rgb(0 0 0 / 0.1);
+  }
+  to {
+    box-shadow: 0 0 0 14px transparent, 0 6px 18px rgb(0 0 0 / 0.1);
+  }
+}
+
+img.missing,
+.generated-cover.missing {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.missing-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.55);
+  color: white;
 }
 
 .generated-cover {

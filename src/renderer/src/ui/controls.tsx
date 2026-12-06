@@ -6,6 +6,7 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react'
@@ -110,5 +111,68 @@ export function MenuPanel(props: {
     <div ref={panelRef} className={`menu-panel${props.className ? ` ${props.className}` : ''}`} style={style} role="dialog" aria-label={props.label}>
       {props.children}
     </div>
+  )
+}
+
+/** How long a destructive button waits for its second press. */
+const CONFIRM_MS = 3000
+
+/** A destructive button acts on a second press: the first arms it (`confirming`) for a few seconds. */
+export function useConfirming(): [confirming: boolean, arm: () => void] {
+  const [confirming, setConfirming] = useState(false)
+  useEffect(() => {
+    if (!confirming) return
+    const timer = setTimeout(() => setConfirming(false), CONFIRM_MS)
+    return () => clearTimeout(timer)
+  }, [confirming])
+  return [confirming, () => setConfirming(true)]
+}
+
+/**
+ * A menu at a point, such as where the reader right-clicked, kept inside the window. It takes the keyboard: arrow keys
+ * move between its items, and focus goes back where it was when it closes.
+ */
+export function ContextMenu(props: { at: { x: number; y: number }; label: string; onClose: () => void; children: ReactNode }) {
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [style, setStyle] = useState<CSSProperties>({ opacity: 0 })
+  useDismiss(menuRef, props.onClose)
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current!
+    setStyle({
+      left: Math.min(props.at.x, window.innerWidth - menu.offsetWidth - 8),
+      top: Math.min(props.at.y, window.innerHeight - menu.offsetHeight - 8),
+    })
+  }, [props.at])
+
+  useEffect(() => {
+    const before = document.activeElement
+    menuRef.current!.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+    return () => {
+      if (before instanceof HTMLElement && (document.activeElement === document.body || document.activeElement === null)) before.focus()
+    }
+  }, [])
+
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const items = [...menuRef.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+    const index = items.indexOf(document.activeElement as HTMLButtonElement)
+    items.at((index + (e.key === 'ArrowDown' ? 1 : -1)) % items.length)?.focus()
+  }
+
+  return (
+    <div ref={menuRef} className="menu-panel context-menu" style={style} role="menu" aria-label={props.label} onKeyDown={onKeyDown}>
+      {props.children}
+    </div>
+  )
+}
+
+export function MenuItem(props: { icon: ReactNode; danger?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" role="menuitem" className={`menu-item${props.danger ? ' danger' : ''}`} disabled={props.disabled} onClick={props.onClick}>
+      {props.icon}
+      <span>{props.children}</span>
+    </button>
   )
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { LibraryScreen } from './library/LibraryScreen'
 import { Workspace } from './reader/Workspace'
-import { closeBook, focusPane, importFiles, openBook, showToast, useApp } from './app/store'
+import { closeBook, dropOnBook, focusPane, importFiles, openBook, showToast, useApp } from './app/store'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 
 const TOAST_MS = 4000
@@ -59,28 +59,35 @@ export function App() {
   )
 }
 
-/** Where dropped books go: the pane under the pointer, or the library. */
+/** Where dropped files go: the pane under the pointer, a library book (its new file), or the library. */
 interface DropTarget {
   pane?: number
+  book?: string
   rect: DOMRect
 }
 
+/** The drop box surrounds a book's card, while it lines the inside of a pane or the window. */
+const CARD_MARGIN = 14
+
 function dropTargetAt(x: number, y: number): DropTarget {
-  const pane = document
-    .elementsFromPoint(x, y)
-    .map((element) => element.closest<HTMLElement>('[data-pane]'))
-    .find((element) => element !== null)
-  return pane ? { pane: Number(pane.dataset.pane), rect: pane.getBoundingClientRect() } : { rect: document.documentElement.getBoundingClientRect() }
+  const under = document.elementsFromPoint(x, y)
+  const closest = (selector: string) => under.map((element) => element.closest<HTMLElement>(selector)).find((element) => element !== null)
+  const pane = closest('[data-pane]')
+  if (pane) return { pane: Number(pane.dataset.pane), rect: pane.getBoundingClientRect() }
+  const book = closest('[data-book]')
+  if (!book) return { rect: document.documentElement.getBoundingClientRect() }
+  const { left, top, width, height } = book.getBoundingClientRect()
+  return { book: book.dataset.book, rect: new DOMRect(left - CARD_MARGIN, top - CARD_MARGIN, width + 2 * CARD_MARGIN, height + 2 * CARD_MARGIN) }
 }
 
-/** Books can be dropped anywhere, on any screen; on a reading pane they open in that pane. */
+/** Books can be dropped anywhere, on any screen; on a reading pane they open in that pane, on a book they become its file. */
 function useFileDrop() {
   const [target, setTarget] = useState<DropTarget | null>(null)
   useEffect(() => {
     const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false
     const aim = (e: DragEvent) => {
       const next = dropTargetAt(e.clientX, e.clientY)
-      setTarget((current) => (current && current.pane === next.pane ? current : next))
+      setTarget((current) => (current && current.pane === next.pane && current.book === next.book ? current : next))
     }
     const onEnter = (e: DragEvent) => {
       if (hasFiles(e)) aim(e)
@@ -94,8 +101,10 @@ function useFileDrop() {
       if (!hasFiles(e)) return
       e.preventDefault()
       setTarget(null)
-      const { pane } = dropTargetAt(e.clientX, e.clientY)
-      importFiles([...(e.dataTransfer?.files ?? [])], pane).catch((error: unknown) => showToast(String(error)))
+      const { pane, book } = dropTargetAt(e.clientX, e.clientY)
+      const files = [...(e.dataTransfer?.files ?? [])]
+      const dropped = book ? dropOnBook(book, files) : importFiles(files, pane)
+      dropped.catch((error: unknown) => showToast(String(error)))
     }
     window.addEventListener('dragenter', onEnter)
     window.addEventListener('dragover', onOver)
