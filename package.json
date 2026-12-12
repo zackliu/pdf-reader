@@ -10,16 +10,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },
-  "author": "",
+  "author": "zackliu",
   "license": "UNLICENSED",
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "lucide-react": "1.83.0",
-    "pdfjs-dist": "6.5.438",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "zod": "4.6.7",
-    "zustand": "5.1.0"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
@@ -29,10 +24,15 @@
     "electron": "42.11.18",
     "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
+    "lucide-react": "1.83.0",
+    "pdfjs-dist": "6.5.438",
     "playwright-core": "^1.66.0-alpha-2026-11-28",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "7.0.2",
     "vite": "8.4.0",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "zustand": "5.1.0"
   },
   "productName": "Lumen",
   "type": "module",

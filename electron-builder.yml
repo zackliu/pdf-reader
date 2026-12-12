@@ -1,0 +1,16 @@
+# Packs the built app (out/) into dist/win-unpacked. Tools/Release.ps1 turns that folder
+# into the portable zip and the Inno Setup installer.
+appId: com.zackliu.lumen
+productName: Lumen
+directories:
+  output: dist
+files:
+  - out/**
+  - resources/**
+  - package.json
+electronLanguages:
+  - en-US
+  - zh-CN
+win:
+  target: dir
+  icon: resources/icon.ico

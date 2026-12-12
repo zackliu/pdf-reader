@@ -176,3 +176,12 @@ vendor/foliate-js  第三方渲染引擎（仅保留可重排格式部分，PDF 
 - 书籍文件、封面与标注文件的路径只从书库中已登记的文档推导；不认识的文档 id 一律拒绝，不会拼出书库目录以外的路径。
 - 外部链接交给系统浏览器打开。
 - MCP 只监听回环地址并校验 Host 头（`127.0.0.1` 或 `localhost` 加端口），防 DNS 重绑定；带 `Origin` 头的请求一律拒绝（403），因为浏览器发出的请求总带 Origin 而 MCP 客户端不带，网页因此无法读取用户笔记。
+
+## 发布
+
+Windows 发布由 `Tools\Release.ps1` 产出，版本号唯一取自 `package.json` 的 `version`（用 `npm version <x.y.z> --no-git-tag-version` 改版本）。
+
+- 构建：依次运行 `npm run typecheck`、`npm test`、`npm run build`，再由 electron-builder 按 `electron-builder.yml` 把 `out/` 与 `resources/` 打进 `dist\win-unpacked`（`Lumen.exe`，应用在 `resources\app.asar`）。渲染进程的库由 Vite 打包，`dependencies` 只保留主进程运行时加载的 MCP SDK 与 zod。
+- 产物：`dist\release\<版本>\` 下的安装包 `Lumen-<版本>-Setup.exe`（Inno Setup，`Tools\Installer\Lumen.iss`）与免安装版 `Lumen-<版本>-win-x64.zip`，两者都附 `README.txt`。安装包默认按当前用户安装，不需要管理员权限；提供开始菜单与可选的桌面快捷方式，并把 Lumen 加入支持格式的“打开方式”，不改变系统默认程序。升级与卸载都保留 `%APPDATA%\Lumen` 中的书库。
+- 发布：`-Publish` 在当前提交上创建 GitHub release `v<版本>` 并上传两个文件。当前提交须干净且已推送到 `origin/main`；同一版本只发布一次。令牌取自 `GITHUB_TOKEN` 或 git 推送 GitHub 时使用的凭据。
+- 首次在本机发布时加 `-InstallInnoSetup`，脚本用 winget 为当前用户安装 Inno Setup 6。
